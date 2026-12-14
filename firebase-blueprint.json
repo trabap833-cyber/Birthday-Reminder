@@ -1,0 +1,332 @@
+{
+  "entities": {
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Authorized application administrator record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin user UID."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Admin email address."
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID or bootstrap identifier that granted admin access."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and default reminder preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase user UID."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "User display name."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "User email address (PII, owner/admin-only access)."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "maxLength": 10,
+          "description": "Preferred UI color theme."
+        },
+        "defaultReminderTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "description": "Default local reminder time in HH:MM 24-hour format."
+        },
+        "defaultReminderOffsets": {
+          "type": "array",
+          "description": "Default reminder schedule offsets."
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether alarm sound playback is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "theme",
+        "defaultReminderTime",
+        "defaultReminderOffsets",
+        "soundEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BirthdayRecord": {
+      "title": "BirthdayRecord",
+      "description": "Birthday profile owned by an authenticated user (readable by owner or verified admin).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique birthday record identifier."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Person full name."
+        },
+        "nickname": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional nickname."
+        },
+        "dateOfBirth": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(\\d{4}|--)-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+          "description": "ISO birth date YYYY-MM-DD or --MM-DD when year is unknown."
+        },
+        "birthMonth": {
+          "type": "integer",
+          "description": "Month of birth (1-12)."
+        },
+        "birthDay": {
+          "type": "integer",
+          "description": "Day of birth (1-31)."
+        },
+        "birthYear": {
+          "type": "integer",
+          "description": "Year of birth (0 if unknown, otherwise 1900-2100)."
+        },
+        "mobileNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Optional mobile phone number."
+        },
+        "relationship": {
+          "type": "string",
+          "enum": [
+            "Friend",
+            "Best Friend",
+            "Brother",
+            "Sister",
+            "Father",
+            "Mother",
+            "Cousin",
+            "Relative",
+            "Other"
+          ],
+          "maxLength": 30,
+          "description": "Relationship category."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Personal gift ideas or notes."
+        },
+        "reminderTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "description": "Custom reminder time HH:MM."
+        },
+        "reminderSchedules": {
+          "type": "array",
+          "description": "Selected reminder intervals (on_birthday, 1_day_before, 3_days_before, 7_days_before, custom)."
+        },
+        "customReminderDateTime": {
+          "type": "string",
+          "maxLength": 25,
+          "description": "Optional custom reminder ISO date-time string."
+        },
+        "hasLocalPhoto": {
+          "type": "boolean",
+          "description": "Indicates whether a profile photo is saved."
+        },
+        "ringtoneId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Local IndexedDB ringtone ID mapped specifically to this person."
+        },
+        "ringtoneName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Human-readable name of the assigned custom ringtone."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "fullName",
+        "nickname",
+        "dateOfBirth",
+        "birthMonth",
+        "birthDay",
+        "birthYear",
+        "mobileNumber",
+        "relationship",
+        "notes",
+        "reminderTime",
+        "reminderSchedules",
+        "customReminderDateTime",
+        "hasLocalPhoto",
+        "ringtoneId",
+        "ringtoneName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PhotoPreview": {
+      "title": "PhotoPreview",
+      "description": "Compact compressed photo thumbnail (<=80KB) synced for owner and verified admin audit visibility.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Matching birthdayId."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "maxLength": 80000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$",
+          "description": "Compressed base64 image thumbnail data URL."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["id", "ownerId", "photoDataUrl", "updatedAt"]
+    },
+    "AppBranding": {
+      "title": "AppBranding",
+      "description": "Global application logo and background banner customization managed by verified administrators.",
+      "type": "object",
+      "properties": {
+        "logoDataUrl": {
+          "type": "string",
+          "maxLength": 180000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$",
+          "description": "Custom compressed app logo data URL, or empty string for default emblem."
+        },
+        "heroBannerDataUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$",
+          "description": "Custom compressed hero background photo data URL, or empty string for default artwork."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who last updated branding."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["logoDataUrl", "heroBannerDataUrl", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminEntry"
+      },
+      "description": "Admin role grants managed by verified administrators."
+    },
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-isolated user account settings and PII (readable by owner or verified admin)."
+    },
+    "/birthdays/{birthdayId}": {
+      "schema": {
+        "$ref": "#/entities/BirthdayRecord"
+      },
+      "description": "Owner-isolated birthday records (also auditable by verified admin)."
+    },
+    "/photo_previews/{birthdayId}": {
+      "schema": {
+        "$ref": "#/entities/PhotoPreview"
+      },
+      "description": "Compact compressed avatar previews readable by owner or verified admin."
+    },
+    "/app_config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/AppBranding"
+      },
+      "description": "Publicly readable app logo and background banner configuration editable only by verified administrators."
+    }
+  }
+}

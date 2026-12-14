@@ -1,0 +1,267 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email == 'imshaka91@gmail.com'
+          && request.auth.token.email_verified == true
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimeHHMM(val) {
+      return val is string && val.size() == 5 && val.matches('^([01]\\d|2[0-3]):[0-5]\\d$');
+    }
+
+    function isValidScheduleList(arr) {
+      return arr is list
+        && arr.size() >= 0
+        && arr.size() <= 8
+        && arr.hasOnly(['on_birthday', '1_day_before', '3_days_before', '7_days_before', 'custom']);
+    }
+
+    function isValidRelationship(rel) {
+      return rel is string
+        && rel.size() >= 1
+        && rel.size() <= 30
+        && rel in ['Friend', 'Best Friend', 'Brother', 'Sister', 'Father', 'Mother', 'Cousin', 'Relative', 'Other'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminEntry(data, docId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == docId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'theme', 'defaultReminderTime',
+          'defaultReminderOffsets', 'soundEnabled', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'theme', 'defaultReminderTime',
+          'defaultReminderOffsets', 'soundEnabled', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.email is string && data.email.size() <= 160
+        && data.theme is string && data.theme in ['light', 'dark']
+        && isValidTimeHHMM(data.defaultReminderTime)
+        && isValidScheduleList(data.defaultReminderOffsets)
+        && data.soundEnabled is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBirthdayRecord(data, docId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'fullName', 'nickname', 'dateOfBirth',
+          'birthMonth', 'birthDay', 'birthYear', 'mobileNumber',
+          'relationship', 'notes', 'reminderTime', 'reminderSchedules',
+          'customReminderDateTime', 'hasLocalPhoto', 'ringtoneId',
+          'ringtoneName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'fullName', 'nickname', 'dateOfBirth',
+          'birthMonth', 'birthDay', 'birthYear', 'mobileNumber',
+          'relationship', 'notes', 'reminderTime', 'reminderSchedules',
+          'customReminderDateTime', 'hasLocalPhoto', 'ringtoneId',
+          'ringtoneName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
+        && data.nickname is string && data.nickname.size() <= 60
+        && data.dateOfBirth is string && data.dateOfBirth.size() <= 10
+        && data.dateOfBirth.matches('^(\\d{4}|--)-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$')
+        && data.birthMonth is int && data.birthMonth >= 1 && data.birthMonth <= 12
+        && data.birthDay is int && data.birthDay >= 1 && data.birthDay <= 31
+        && data.birthYear is int && (data.birthYear == 0 || (data.birthYear >= 1900 && data.birthYear <= 2100))
+        && data.mobileNumber is string && data.mobileNumber.size() <= 30
+        && isValidRelationship(data.relationship)
+        && data.notes is string && data.notes.size() <= 1000
+        && isValidTimeHHMM(data.reminderTime)
+        && isValidScheduleList(data.reminderSchedules)
+        && data.customReminderDateTime is string && data.customReminderDateTime.size() <= 25
+        && data.hasLocalPhoto is bool
+        && (data.ringtoneId == '' || isValidId(data.ringtoneId))
+        && data.ringtoneName is string && data.ringtoneName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPhotoPreview(data, docId) {
+      return data.keys().hasAll(['id', 'ownerId', 'photoDataUrl', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'photoDataUrl', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == docId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.photoDataUrl is string
+        && data.photoDataUrl.size() <= 80000
+        && data.photoDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppBranding(data) {
+      return data.keys().hasAll(['logoDataUrl', 'heroBannerDataUrl', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['logoDataUrl', 'heroBannerDataUrl', 'updatedBy', 'updatedAt'])
+        && data.logoDataUrl is string
+        && data.logoDataUrl.size() <= 180000
+        && (data.logoDataUrl == '' || data.logoDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        && data.heroBannerDataUrl is string
+        && data.heroBannerDataUrl.size() <= 350000
+        && (data.heroBannerDataUrl == '' || data.heroBannerDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Admin registry (verified admin only)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(adminId)
+        && isValidAdminEntry(incoming(), adminId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // User profile & preferences (strict PII isolation: owner or verified admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && (request.auth.uid == userId || isAdmin())
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'theme', 'defaultReminderTime',
+          'defaultReminderOffsets', 'soundEnabled', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+    }
+
+    // Birthday records (private to owner, auditable & moderatable by verified admin)
+    match /birthdays/{birthdayId} {
+      allow get: if isSignedIn()
+        && isValidId(birthdayId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(birthdayId)
+        && isValidBirthdayRecord(incoming(), birthdayId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(birthdayId)
+        && existing().ownerId == request.auth.uid
+        && isValidBirthdayRecord(incoming(), birthdayId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'nickname', 'dateOfBirth', 'birthMonth', 'birthDay',
+          'birthYear', 'mobileNumber', 'relationship', 'notes', 'reminderTime',
+          'reminderSchedules', 'customReminderDateTime', 'hasLocalPhoto',
+          'ringtoneId', 'ringtoneName', 'updatedAt'
+        ]);
+      allow delete: if isSignedIn()
+        && isValidId(birthdayId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Compact compressed photo previews (private to owner, auditable by verified admin)
+    match /photo_previews/{birthdayId} {
+      allow get: if isSignedIn()
+        && isValidId(birthdayId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn()
+        && isValidId(birthdayId)
+        && isValidPhotoPreview(incoming(), birthdayId)
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(birthdayId)
+        && existing().ownerId == request.auth.uid
+        && isValidPhotoPreview(incoming(), birthdayId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['photoDataUrl', 'updatedAt']);
+      allow delete: if isSignedIn()
+        && isValidId(birthdayId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // Public app logo & hero background photo (writable only by verified admin)
+    match /app_config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create: if isAdmin()
+        && isValidId(configId)
+        && configId == 'branding'
+        && isValidAppBranding(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(configId)
+        && configId == 'branding'
+        && isValidAppBranding(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'logoDataUrl', 'heroBannerDataUrl', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+  }
+}
