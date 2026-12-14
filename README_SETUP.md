@@ -1,5 +1,5 @@
 # Birthday Reminder — Setup, PWA & Android Native Alarm Guide
-**Developed by Abdullah Cheema**
+**Developed by Ali Akbar**
 
 ## 1. Architecture Overview
 - **Web App / Installable PWA**: React + TypeScript + Vite + Tailwind CSS + `vite-plugin-pwa` (Workbox offline asset caching + Web App Manifest).

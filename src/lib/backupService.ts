@@ -96,7 +96,7 @@ export async function createFullBackupZip(
   }
 
   const manifest: BackupManifest = {
-    app: 'Birthday Reminder by Abdullah Cheema',
+    app: 'Birthday Reminder by Ali Akbar',
     version: 1,
     exportedAt: new Date().toISOString(),
     ownerId,

@@ -17,7 +17,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'Birthday Reminder',
           short_name: 'Birthday Reminder',
-          description: 'Offline-first Birthday Reminder PWA with custom per-person ringtones, calendar, and ZIP backup. Developed by Abdullah Cheema.',
+          description: 'Offline-first Birthday Reminder PWA with custom per-person ringtones, calendar, and ZIP backup. Developed by Ali Akbar.',
           theme_color: '#6d28d9',
           background_color: '#0f0a1e',
           display: 'standalone',
@@ -47,6 +47,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}'],
           navigateFallback: '/index.html',

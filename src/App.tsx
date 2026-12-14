@@ -71,18 +71,11 @@ type ActiveTab = 'dashboard' | 'calendar' | 'ringtones' | 'settings' | 'admin';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'imshaka91@gmail.com';
 const LOCAL_MODE_KEY = 'birthday_reminder_local_mode_v1';
-const SPLASH_SESSION_KEY = 'birthday_reminder_intro_shown_v1';
 
 export default function App() {
   const isOnline = useOnlineStatus();
 
-  const [showSplash, setShowSplash] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(SPLASH_SESSION_KEY) !== '1';
-    } catch {
-      return true;
-    }
-  });
+  const [showSplash, setShowSplash] = useState<boolean>(true);
 
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -431,12 +424,17 @@ export default function App() {
   }, [effectiveOwnerId, birthdays, activeAlert, handleTriggerAlert]);
 
   const handleSplashDone = useCallback(() => {
-    try {
-      sessionStorage.setItem(SPLASH_SESSION_KEY, '1');
-    } catch {
-      // ignore
-    }
     setShowSplash(false);
+  }, []);
+
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setShowSplash(true);
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
   }, []);
 
   const handleToggleTheme = () => {
@@ -995,7 +993,7 @@ export default function App() {
 
           {/* Persistent Developer Footer */}
           <footer className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200/60 dark:border-slate-800/60">
-            Developed by Abdullah Cheema
+            Developed by Ali Akbar
           </footer>
 
           {/* Mobile Thumb-Zone Bottom Tab Bar */}

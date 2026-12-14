@@ -98,7 +98,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ logoSrc, onComplete 
             Developed by
           </p>
           <p className="mt-1 font-display text-2xl sm:text-3xl font-semibold bg-gradient-to-r from-white via-pink-100 to-violet-200 bg-clip-text text-transparent">
-            Developed by Abdullah Cheema
+            Ali Akbar
           </p>
         </motion.div>
       </div>

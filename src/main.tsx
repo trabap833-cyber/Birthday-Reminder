@@ -5,8 +5,11 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 
-registerSW({
+const updateSW = registerSW({
   immediate: true,
+  onNeedRefresh() {
+    void updateSW(true);
+  },
   onOfflineReady() {
     console.info('Birthday Reminder is cached and ready for offline use.');
   },
