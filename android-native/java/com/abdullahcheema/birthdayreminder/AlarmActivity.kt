@@ -282,7 +282,8 @@ class AlarmActivity : Activity() {
                     nickname = nickname,
                     birthDate = birthDate,
                     mobileNumber = mobileNumber,
-                    notes = notes
+                    notes = notes,
+                    scheduleType = "snooze"
                 )
                 AlarmStorage.saveAlarm(this@AlarmActivity, snoozeRecord)
                 AlarmStorage.scheduleWithAlarmManager(this@AlarmActivity, snoozeRecord)

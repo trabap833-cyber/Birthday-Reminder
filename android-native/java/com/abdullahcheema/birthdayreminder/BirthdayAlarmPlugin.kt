@@ -1,22 +1,48 @@
 package com.abdullahcheema.birthdayreminder
 
+import android.Manifest
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Base64
+import androidx.core.content.ContextCompat
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import java.io.File
 
-@CapacitorPlugin(name = "BirthdayAlarmPlugin")
+@CapacitorPlugin(
+    name = "BirthdayAlarmPlugin",
+    permissions = [
+        Permission(
+            strings = [Manifest.permission.POST_NOTIFICATIONS],
+            alias = "notifications"
+        )
+    ]
+)
 class BirthdayAlarmPlugin : Plugin() {
+
+    private fun openAppDetailsFallback() {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            // No settings screen available on this device
+        }
+    }
 
     @PluginMethod
     fun scheduleBirthdayAlarm(call: PluginCall) {
@@ -39,6 +65,11 @@ class BirthdayAlarmPlugin : Plugin() {
         val birthDate = call.getString("birthDate") ?: ""
         val mobileNumber = call.getString("mobileNumber") ?: ""
         val notes = call.getString("notes") ?: ""
+        val scheduleType = call.getString("scheduleType") ?: "on_birthday"
+        val birthMonth = call.getInt("birthMonth") ?: 0
+        val birthDay = call.getInt("birthDay") ?: 0
+        val reminderHour = call.getInt("reminderHour") ?: 9
+        val reminderMinute = call.getInt("reminderMinute") ?: 0
 
         val record = ScheduledAlarmRecord(
             alarmId = alarmId,
@@ -53,7 +84,12 @@ class BirthdayAlarmPlugin : Plugin() {
             nickname = nickname,
             birthDate = birthDate,
             mobileNumber = mobileNumber,
-            notes = notes
+            notes = notes,
+            scheduleType = scheduleType,
+            birthMonth = birthMonth,
+            birthDay = birthDay,
+            reminderHour = reminderHour,
+            reminderMinute = reminderMinute
         )
 
         AlarmStorage.saveAlarm(context, record)
@@ -78,6 +114,59 @@ class BirthdayAlarmPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun hasNotificationPermission(call: PluginCall) {
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        call.resolve(JSObject().put("allowed", granted))
+    }
+
+    @PluginMethod
+    fun requestNotificationPermission(call: PluginCall) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (getPermissionState("notifications") == PermissionState.GRANTED) {
+                call.resolve(JSObject().put("allowed", true))
+            } else {
+                requestPermissionForAlias("notifications", call, "notificationsCallback")
+            }
+        } else {
+            call.resolve(JSObject().put("allowed", true))
+        }
+    }
+
+    @PermissionCallback
+    fun notificationsCallback(call: PluginCall) {
+        val granted = getPermissionState("notifications") == PermissionState.GRANTED
+        call.resolve(JSObject().put("allowed", granted))
+    }
+
+    @PluginMethod
+    fun openNotificationSettings(call: PluginCall) {
+        try {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            openAppDetailsFallback()
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
     fun canScheduleExactAlarms(call: PluginCall) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -91,11 +180,15 @@ class BirthdayAlarmPlugin : Plugin() {
     @PluginMethod
     fun openExactAlarmSettings(call: PluginCall) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                openAppDetailsFallback()
             }
-            context.startActivity(intent)
         }
         call.resolve()
     }
@@ -113,13 +206,17 @@ class BirthdayAlarmPlugin : Plugin() {
     @PluginMethod
     fun openOverlaySettings(call: PluginCall) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                openAppDetailsFallback()
             }
-            context.startActivity(intent)
         }
         call.resolve()
     }
@@ -138,11 +235,15 @@ class BirthdayAlarmPlugin : Plugin() {
     @PluginMethod
     fun openBatteryOptimizationSettings(call: PluginCall) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                openAppDetailsFallback()
             }
-            context.startActivity(intent)
         }
         call.resolve()
     }

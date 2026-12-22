@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 
 data class ScheduledAlarmRecord(
     val alarmId: Int,
@@ -21,12 +22,75 @@ data class ScheduledAlarmRecord(
     val nickname: String = "",
     val birthDate: String = "",
     val mobileNumber: String = "",
-    val notes: String = ""
+    val notes: String = "",
+    val scheduleType: String = "on_birthday",
+    val birthMonth: Int = 0,
+    val birthDay: Int = 0,
+    val reminderHour: Int = 9,
+    val reminderMinute: Int = 0
 )
 
 object AlarmStorage {
     private const val PREFS_NAME = "birthday_reminder_exact_alarms"
     private const val KEY_ALARMS = "alarms_json"
+
+    private fun isLeapYear(year: Int): Boolean {
+        return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+    }
+
+    private fun effectiveDayForYear(month: Int, day: Int, year: Int): Int {
+        if (month == 2 && day == 29 && !isLeapYear(year)) return 28
+        val cal = Calendar.getInstance()
+        cal.set(Calendar.YEAR, year)
+        cal.set(Calendar.MONTH, month - 1)
+        cal.set(Calendar.DAY_OF_MONTH, 1)
+        val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        return minOf(day, maxDay)
+    }
+
+    /**
+     * Computes the next annual trigger timestamp strictly after fromMillis (+ 60s buffer)
+     * so when a 2026 alarm rings, it immediately schedules 2027 (and handles Feb 29 leap years).
+     */
+    fun computeNextYearTrigger(
+        birthMonth: Int,
+        birthDay: Int,
+        reminderHour: Int,
+        reminderMinute: Int,
+        scheduleType: String,
+        fromMillis: Long = System.currentTimeMillis()
+    ): Long? {
+        if (birthMonth !in 1..12 || birthDay !in 1..31) return null
+        val offsetDays = when (scheduleType) {
+            "on_birthday" -> 0
+            "1_day_before" -> 1
+            "3_days_before" -> 3
+            "7_days_before" -> 7
+            else -> return null // custom / snooze alarms are one-shot
+        }
+
+        val nowCal = Calendar.getInstance().apply { timeInMillis = fromMillis }
+        val startYear = nowCal.get(Calendar.YEAR)
+        val minTriggerMillis = fromMillis + 60_000L
+
+        for (year in startYear..(startYear + 2)) {
+            val day = effectiveDayForYear(birthMonth, birthDay, year)
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.YEAR, year)
+                set(Calendar.MONTH, birthMonth - 1)
+                set(Calendar.DAY_OF_MONTH, day)
+                add(Calendar.DAY_OF_YEAR, -offsetDays)
+                set(Calendar.HOUR_OF_DAY, reminderHour.coerceIn(0, 23))
+                set(Calendar.MINUTE, reminderMinute.coerceIn(0, 59))
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (cal.timeInMillis > minTriggerMillis) {
+                return cal.timeInMillis
+            }
+        }
+        return null
+    }
 
     fun saveAlarm(context: Context, record: ScheduledAlarmRecord) {
         val list = getAllAlarms(context).filterNot { it.alarmId == record.alarmId }.toMutableList()
@@ -60,7 +124,12 @@ object AlarmStorage {
                     nickname = obj.optString("nickname", ""),
                     birthDate = obj.optString("birthDate", ""),
                     mobileNumber = obj.optString("mobileNumber", ""),
-                    notes = obj.optString("notes", "")
+                    notes = obj.optString("notes", ""),
+                    scheduleType = obj.optString("scheduleType", "on_birthday"),
+                    birthMonth = obj.optInt("birthMonth", 0),
+                    birthDay = obj.optInt("birthDay", 0),
+                    reminderHour = obj.optInt("reminderHour", 9),
+                    reminderMinute = obj.optInt("reminderMinute", 0)
                 )
             )
         }
@@ -84,6 +153,11 @@ object AlarmStorage {
                 put("birthDate", item.birthDate)
                 put("mobileNumber", item.mobileNumber)
                 put("notes", item.notes)
+                put("scheduleType", item.scheduleType)
+                put("birthMonth", item.birthMonth)
+                put("birthDay", item.birthDay)
+                put("reminderHour", item.reminderHour)
+                put("reminderMinute", item.reminderMinute)
             }
             arr.put(obj)
         }
@@ -110,6 +184,11 @@ object AlarmStorage {
             putExtra("birthDate", record.birthDate)
             putExtra("mobileNumber", record.mobileNumber)
             putExtra("notes", record.notes)
+            putExtra("scheduleType", record.scheduleType)
+            putExtra("birthMonth", record.birthMonth)
+            putExtra("birthDay", record.birthDay)
+            putExtra("reminderHour", record.reminderHour)
+            putExtra("reminderMinute", record.reminderMinute)
         }
 
         val pendingIntent = PendingIntent.getBroadcast(

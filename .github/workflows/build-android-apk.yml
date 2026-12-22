@@ -199,6 +199,61 @@ jobs:
           }
           EOF
 
+      - name: Apply custom Birthday Reminder Android app icon
+        run: |
+          if [ -f "public/pwa-512x512.png" ]; then
+            python3 - << 'PYEOF'
+          import os, subprocess, sys
+          try:
+              from PIL import Image, ImageDraw
+          except ImportError:
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "pillow"])
+              from PIL import Image, ImageDraw
+
+          src = Image.open("public/pwa-512x512.png").convert("RGBA")
+          res_dir = "android/app/src/main/res"
+
+          sizes = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
+          }
+
+          for folder, (legacy_sz, fg_sz) in sizes.items():
+              out_dir = os.path.join(res_dir, folder)
+              os.makedirs(out_dir, exist_ok=True)
+
+              # Standard square launcher icon
+              sq = src.resize((legacy_sz, legacy_sz), Image.Resampling.LANCZOS)
+              sq.save(os.path.join(out_dir, "ic_launcher.png"))
+
+              # Circular launcher icon
+              mask = Image.new("L", (legacy_sz * 4, legacy_sz * 4), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, legacy_sz * 4 - 1, legacy_sz * 4 - 1), fill=255)
+              mask = mask.resize((legacy_sz, legacy_sz), Image.Resampling.LANCZOS)
+              rnd = Image.new("RGBA", (legacy_sz, legacy_sz), (0, 0, 0, 0))
+              rnd.paste(sq, (0, 0), mask)
+              rnd.save(os.path.join(out_dir, "ic_launcher_round.png"))
+
+              # Adaptive foreground icon (padded to safe zone so nothing gets cropped)
+              fg = Image.new("RGBA", (fg_sz, fg_sz), (0, 0, 0, 0))
+              inner_sz = int(fg_sz * 0.72)
+              inner = src.resize((inner_sz, inner_sz), Image.Resampling.LANCZOS)
+              offset = (fg_sz - inner_sz) // 2
+              fg.paste(inner, (offset, offset), inner)
+              fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+
+          bg_xml = os.path.join(res_dir, "values", "ic_launcher_background.xml")
+          if os.path.exists(bg_xml):
+              with open(bg_xml, "w", encoding="utf-8") as f:
+                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#4C1D95</color>\n</resources>\n')
+          print("Applied Birthday Reminder Android app icons successfully.")
+          PYEOF
+          fi
+
       - name: Sync Capacitor Android assets
         run: npx cap sync android
 

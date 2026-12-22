@@ -52,6 +52,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [nativeStatus, setNativeStatus] = useState<NativeAlarmStatus>({
     runtime: 'web-pwa',
     exactAlarmSupported: false,
+    notificationGranted: 'unknown',
     exactAlarmGranted: 'unknown',
     overlayGranted: 'unknown',
     batteryOptimizationIgnored: 'unknown',

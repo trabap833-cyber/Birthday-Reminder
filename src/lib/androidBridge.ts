@@ -1,5 +1,9 @@
 import type { BirthdayProfile } from '../types/birthday';
-import { computeReminderTriggersForProfile, formatBirthdayDate } from './birthdayMath';
+import {
+  computeReminderTriggersForProfile,
+  formatBirthdayDate,
+  getEffectiveBirthdayDayForYear,
+} from './birthdayMath';
 
 interface CapacitorAlarmPlugin {
   scheduleBirthdayAlarm: (payload: {
@@ -16,8 +20,16 @@ interface CapacitorAlarmPlugin {
     birthDate: string;
     mobileNumber: string;
     notes: string;
+    scheduleType: string;
+    birthMonth: number;
+    birthDay: number;
+    reminderHour: number;
+    reminderMinute: number;
   }) => Promise<{ scheduled: boolean }>;
   cancelBirthdayAlarm: (payload: { alarmId: number }) => Promise<{ cancelled: boolean }>;
+  hasNotificationPermission?: () => Promise<{ allowed: boolean }>;
+  requestNotificationPermission?: () => Promise<{ allowed: boolean }>;
+  openNotificationSettings?: () => Promise<void>;
   canScheduleExactAlarms: () => Promise<{ allowed: boolean }>;
   openExactAlarmSettings: () => Promise<void>;
   canDrawOverlays: () => Promise<{ allowed: boolean }>;
@@ -49,6 +61,7 @@ interface CapacitorWindow extends Window {
 export interface NativeAlarmStatus {
   runtime: 'android-capacitor' | 'web-pwa';
   exactAlarmSupported: boolean;
+  notificationGranted: boolean | 'unknown';
   exactAlarmGranted: boolean | 'unknown';
   overlayGranted: boolean | 'unknown';
   batteryOptimizationIgnored: boolean | 'unknown';
@@ -96,6 +109,7 @@ export async function getNativeAlarmStatus(): Promise<NativeAlarmStatus> {
     return {
       runtime: 'web-pwa',
       exactAlarmSupported: false,
+      notificationGranted: 'unknown',
       exactAlarmGranted: 'unknown',
       overlayGranted: 'unknown',
       batteryOptimizationIgnored: 'unknown',
@@ -103,7 +117,10 @@ export async function getNativeAlarmStatus(): Promise<NativeAlarmStatus> {
   }
 
   try {
-    const [exactRes, overlayRes, batteryRes] = await Promise.all([
+    const [notifRes, exactRes, overlayRes, batteryRes] = await Promise.all([
+      plugin.hasNotificationPermission
+        ? plugin.hasNotificationPermission()
+        : Promise.resolve({ allowed: true }),
       plugin.canScheduleExactAlarms(),
       plugin.canDrawOverlays ? plugin.canDrawOverlays() : Promise.resolve({ allowed: false }),
       plugin.isIgnoringBatteryOptimizations(),
@@ -111,6 +128,7 @@ export async function getNativeAlarmStatus(): Promise<NativeAlarmStatus> {
     return {
       runtime: 'android-capacitor',
       exactAlarmSupported: true,
+      notificationGranted: notifRes.allowed,
       exactAlarmGranted: exactRes.allowed,
       overlayGranted: overlayRes.allowed,
       batteryOptimizationIgnored: batteryRes.ignoring,
@@ -119,11 +137,33 @@ export async function getNativeAlarmStatus(): Promise<NativeAlarmStatus> {
     return {
       runtime: 'android-capacitor',
       exactAlarmSupported: true,
+      notificationGranted: 'unknown',
       exactAlarmGranted: 'unknown',
       overlayGranted: 'unknown',
       batteryOptimizationIgnored: 'unknown',
     };
   }
+}
+
+export async function requestAndroidNotificationPermission(): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin) return false;
+  if (plugin.requestNotificationPermission) {
+    try {
+      const res = await plugin.requestNotificationPermission();
+      return Boolean(res?.allowed);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export async function openAndroidNotificationSettings(): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin?.openNotificationSettings) return false;
+  await plugin.openNotificationSettings();
+  return true;
 }
 
 export async function openAndroidExactAlarmSettings(): Promise<boolean> {
@@ -147,6 +187,49 @@ export async function openAndroidBatterySettings(): Promise<boolean> {
   return true;
 }
 
+function parseReminderHourMinute(reminderTime: string | undefined): { hour: number; minute: number } {
+  const [hStr, mStr] = (reminderTime || '09:00').split(':');
+  const h = Number.parseInt(hStr, 10);
+  const m = Number.parseInt(mStr, 10);
+  return {
+    hour: Number.isNaN(h) ? 9 : Math.max(0, Math.min(23, h)),
+    minute: Number.isNaN(m) ? 0 : Math.max(0, Math.min(59, m)),
+  };
+}
+
+function nextAnnualTriggerMillis(
+  birthMonth: number,
+  birthDay: number,
+  hour: number,
+  minute: number,
+  scheduleType: string,
+  nowMs: number
+): number | null {
+  const offsetDays =
+    scheduleType === 'on_birthday'
+      ? 0
+      : scheduleType === '1_day_before'
+      ? 1
+      : scheduleType === '3_days_before'
+      ? 3
+      : scheduleType === '7_days_before'
+      ? 7
+      : -1;
+  if (offsetDays < 0 || birthMonth < 1 || birthMonth > 12 || birthDay < 1 || birthDay > 31) {
+    return null;
+  }
+
+  const startYear = new Date(nowMs).getFullYear();
+  for (let year = startYear; year <= startYear + 2; year++) {
+    const day = getEffectiveBirthdayDayForYear(birthMonth, birthDay, year);
+    const candidate = new Date(year, birthMonth - 1, day - offsetDays, hour, minute, 0, 0).getTime();
+    if (candidate > nowMs + 1000) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export async function syncNativeAndroidAlarms(profiles: BirthdayProfile[]): Promise<number> {
   const plugin = getPlugin();
   if (!plugin) return 0;
@@ -156,6 +239,7 @@ export async function syncNativeAndroidAlarms(profiles: BirthdayProfile[]): Prom
 
   for (const profile of profiles) {
     const triggers = computeReminderTriggersForProfile(profile);
+    const { hour, minute } = parseReminderHourMinute(profile.reminderTime);
     const formattedDate = formatBirthdayDate(
       profile.birthMonth,
       profile.birthDay,
@@ -165,8 +249,24 @@ export async function syncNativeAndroidAlarms(profiles: BirthdayProfile[]): Prom
     const safePhoto = profile.hasLocalPhoto ? `photos/${safeNativeFileName(profile.id)}` : '';
 
     for (const trig of triggers) {
-      const ms = trig.triggerDate.getTime();
-      if (ms <= now) continue;
+      let ms = trig.triggerDate.getTime();
+      if (ms <= now) {
+        if (trig.scheduleType === 'custom') {
+          continue;
+        }
+        // Automatically roll past-today recurring triggers forward to next year (e.g. 2026 -> 2027)
+        const nextMs = nextAnnualTriggerMillis(
+          profile.birthMonth,
+          profile.birthDay,
+          hour,
+          minute,
+          trig.scheduleType,
+          now
+        );
+        if (!nextMs) continue;
+        ms = nextMs;
+      }
+
       const alarmId = deterministicAlarmId(profile.id, trig.scheduleType);
       await plugin.scheduleBirthdayAlarm({
         alarmId,
@@ -182,6 +282,11 @@ export async function syncNativeAndroidAlarms(profiles: BirthdayProfile[]): Prom
         birthDate: formattedDate,
         mobileNumber: profile.mobileNumber || '',
         notes: profile.notes || '',
+        scheduleType: trig.scheduleType,
+        birthMonth: profile.birthMonth,
+        birthDay: profile.birthDay,
+        reminderHour: hour,
+        reminderMinute: minute,
       });
       scheduledCount++;
     }

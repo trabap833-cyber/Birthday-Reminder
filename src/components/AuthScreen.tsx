@@ -96,8 +96,13 @@ export function mapFirebaseAuthError(err: unknown): string {
       return 'Another Google Sign-In window is already open. Please close or finish it and try again.';
     case 'auth/popup-blocked':
       return 'Sign-in popup was blocked by your browser. Allow popups or open the app in a full browser tab.';
-    case 'auth/unauthorized-domain':
-      return 'This domain is not yet listed under Firebase Console → Authentication → Settings → Authorized domains.';
+    case 'auth/unauthorized-domain': {
+      const host =
+        typeof window !== 'undefined' && window.location?.hostname
+          ? window.location.hostname
+          : 'localhost';
+      return `Google Sign-In needs "${host}" added under Firebase Console → Authentication → Settings → Authorized domains. You can sign in right now using Email & Password.`;
+    }
     case 'auth/network-request-failed':
       return 'Internet connection is required to sign in. Please check your Wi-Fi or mobile data and try again.';
     default:

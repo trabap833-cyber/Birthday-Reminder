@@ -42,9 +42,46 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
             val birthDate = intent.getStringExtra("birthDate") ?: ""
             val mobileNumber = intent.getStringExtra("mobileNumber") ?: ""
             val notes = intent.getStringExtra("notes") ?: ""
+            val scheduleType = intent.getStringExtra("scheduleType") ?: "on_birthday"
+            val birthMonth = intent.getIntExtra("birthMonth", 0)
+            val birthDay = intent.getIntExtra("birthDay", 0)
+            val reminderHour = intent.getIntExtra("reminderHour", 9)
+            val reminderMinute = intent.getIntExtra("reminderMinute", 0)
 
-            // Remove triggered one-shot entry (upcoming year will be rescheduled on next sync/boot)
+            // Remove triggered entry, then automatically roll over recurring birthday alarms to next year
             AlarmStorage.removeAlarm(context, alarmId)
+            val nextYearMillis = AlarmStorage.computeNextYearTrigger(
+                birthMonth = birthMonth,
+                birthDay = birthDay,
+                reminderHour = reminderHour,
+                reminderMinute = reminderMinute,
+                scheduleType = scheduleType,
+                fromMillis = System.currentTimeMillis()
+            )
+            if (nextYearMillis != null) {
+                val nextYearRecord = ScheduledAlarmRecord(
+                    alarmId = alarmId,
+                    birthdayId = birthdayId,
+                    personName = personName,
+                    relationship = relationship,
+                    triggerAtMillis = nextYearMillis,
+                    ringtonePath = ringtonePath,
+                    ringtoneName = ringtoneName,
+                    message = message,
+                    photoPath = photoPath,
+                    nickname = nickname,
+                    birthDate = birthDate,
+                    mobileNumber = mobileNumber,
+                    notes = notes,
+                    scheduleType = scheduleType,
+                    birthMonth = birthMonth,
+                    birthDay = birthDay,
+                    reminderHour = reminderHour,
+                    reminderMinute = reminderMinute
+                )
+                AlarmStorage.saveAlarm(context, nextYearRecord)
+                AlarmStorage.scheduleWithAlarmManager(context, nextYearRecord)
+            }
 
             // 1. Start Foreground Service to play individual custom ringtone
             val serviceIntent = Intent(context, AlarmRingtoneService::class.java).apply {

@@ -71,7 +71,9 @@ import { ProfileDetailModal } from './components/ProfileDetailModal';
 import { ActiveAlarmOverlay } from './components/ActiveAlarmOverlay';
 import { AutoInstallBanner } from './components/AutoInstallBanner';
 import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
+import { AndroidPermissionGate } from './components/AndroidPermissionGate';
 import { AdminPanelView, type AdminSectionTab } from './components/AdminPanelView';
+import { isNativeAndroidRuntime, syncNativeAndroidAlarms } from './lib/androidBridge';
 
 type ActiveTab = 'dashboard' | 'calendar' | 'ringtones' | 'settings' | 'about' | 'admin';
 
@@ -406,6 +408,12 @@ export default function App() {
     return unsub;
   }, [authReady, effectiveOwnerId, firebaseUser, isOnline]);
 
+  // Keep native Android AlarmManager schedules (including automatic yearly rollover metadata) synced
+  useEffect(() => {
+    if (!isNativeAndroidRuntime() || !effectiveOwnerId || birthdays.length === 0) return;
+    void syncNativeAndroidAlarms(birthdays);
+  }, [effectiveOwnerId, birthdays]);
+
   const handleTriggerAlert = useCallback(
     (alert: ActiveReminderAlert) => {
       setActiveAlert(alert);
@@ -641,6 +649,8 @@ export default function App() {
           />
         )}
       </AnimatePresence>
+
+      {!showSplash && <AndroidPermissionGate />}
 
       {!isOnline ? (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-6">
