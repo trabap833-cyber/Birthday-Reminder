@@ -205,8 +205,23 @@ jobs:
       - name: Build Debug APK
         working-directory: android
         run: |
+          set -o pipefail
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee ../gradle-build.log
+
+      - name: Report Gradle error summary
+        if: failure()
+        run: |
+          if [ -f gradle-build.log ]; then
+            echo "### Build Debug APK Failure Details" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            { grep -nE "FAILURE:|What went wrong:|Execution failed|Caused by:|^[[:space:]]*e: |error:|Exception:" gradle-build.log | tail -n 80 || tail -n 80 gradle-build.log; } >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            ERR_MSG=$(grep -E "FAILURE:|What went wrong:|Execution failed|^[[:space:]]*e: |Caused by:" gradle-build.log | head -n 12 | tr '\n' ' ' | sed 's/%/%25/g; s/\r//g' || true)
+            if [ -n "$ERR_MSG" ]; then
+              echo "::error title=Gradle Build Error::${ERR_MSG}"
+            fi
+          fi
 
       - name: Rename APK for direct download
         run: |
@@ -216,6 +231,13 @@ jobs:
           fi
           cp android/app/build/outputs/apk/debug/app-debug.apk BirthdayReminder.apk
 
+      - name: Upload downloadable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BirthdayReminder-APK
+          path: BirthdayReminder.apk
+          retention-days: 30
+
       - name: Publish direct APK download link (GitHub Release)
         uses: softprops/action-gh-release@v2
         with:
@@ -224,10 +246,3 @@ jobs:
           body: Direct Android APK download (no ZIP extraction needed). After installing, enable "Display over other apps", "Exact Alarms", and "Unrestricted Battery" in Settings.
           files: BirthdayReminder.apk
           prerelease: false
-
-      - name: Upload downloadable APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: BirthdayReminder-APK
-          path: BirthdayReminder.apk
-          retention-days: 30
