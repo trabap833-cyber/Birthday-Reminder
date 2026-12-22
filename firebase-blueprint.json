@@ -295,6 +295,80 @@
         }
       },
       "required": ["logoDataUrl", "heroBannerDataUrl", "updatedBy", "updatedAt"]
+    },
+    "AppAbout": {
+      "title": "AppAbout",
+      "description": "Publicly visible creator/developer About page profile managed only by verified administrators.",
+      "type": "object",
+      "properties": {
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Creator or developer display name."
+        },
+        "creatorRole": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Creator role, title, or tagline."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Creator biography and app story shown on the About tab."
+        },
+        "photoDataUrl": {
+          "type": "string",
+          "maxLength": 220000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$",
+          "description": "Compressed base64 portrait photo data URL, or empty string."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional public contact email."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional public phone or WhatsApp number."
+        },
+        "websiteUrl": {
+          "type": "string",
+          "maxLength": 250,
+          "pattern": "^https?://.+$",
+          "description": "Optional public website or social profile URL."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional city or country label."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who last updated the About page."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "creatorName",
+        "creatorRole",
+        "bio",
+        "photoDataUrl",
+        "email",
+        "phone",
+        "websiteUrl",
+        "location",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -326,7 +400,7 @@
       "schema": {
         "$ref": "#/entities/AppBranding"
       },
-      "description": "Publicly readable app logo and background banner configuration editable only by verified administrators."
+      "description": "Publicly readable app configuration documents ('branding' and 'about') editable only by verified administrators."
     }
   }
 }

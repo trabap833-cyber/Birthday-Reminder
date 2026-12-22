@@ -32,7 +32,7 @@ import {
 interface AuthScreenProps {
   logoSrc?: string;
   heroBannerSrc?: string;
-  onUseOfflineLocalMode: () => void;
+  developerName?: string;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
 }
@@ -99,7 +99,7 @@ export function mapFirebaseAuthError(err: unknown): string {
     case 'auth/unauthorized-domain':
       return 'This domain is not yet listed under Firebase Console → Authentication → Settings → Authorized domains.';
     case 'auth/network-request-failed':
-      return 'You appear to be offline. Connect to the internet to sign in, or continue in Local Device Mode (Offline Only).';
+      return 'Internet connection is required to sign in. Please check your Wi-Fi or mobile data and try again.';
     default:
       return 'Authentication could not be completed right now. Please check your details and try again.';
   }
@@ -108,7 +108,7 @@ export function mapFirebaseAuthError(err: unknown): string {
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   logoSrc,
   heroBannerSrc,
-  onUseOfflineLocalMode,
+  developerName,
   theme,
   onToggleTheme,
 }) => {
@@ -300,7 +300,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             <div className="absolute inset-0 bg-gradient-to-t from-violet-950 via-violet-950/40 to-transparent" />
             <div className="absolute bottom-4 left-6 right-6">
               <p className="text-xs font-medium text-pink-200">
-                Private · Offline-First · Android Ready
+                Private · Online Cloud Sync · Smart Alarms
               </p>
               <h1 className="mt-1 font-display text-2xl sm:text-4xl font-bold leading-tight text-balance">
                 Never miss a moment that matters.
@@ -316,7 +316,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               <div>
                 <h2 className="text-sm font-semibold">Per-Person Ringtones</h2>
                 <p className="mt-1 text-xs text-purple-100/80 leading-relaxed">
-                  Assign a dedicated MP3, WAV, or M4A audio file to every person, stored locally in IndexedDB.
+                  Assign a dedicated MP3, WAV, or M4A audio file to every person with instant preview.
                 </p>
               </div>
             </div>
@@ -338,9 +338,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <HardDrive className="w-5 h-5 text-pink-200" />
               </div>
               <div>
-                <h2 className="text-sm font-semibold">100% Offline-First PWA</h2>
+                <h2 className="text-sm font-semibold">Live Online Sync</h2>
                 <p className="mt-1 text-xs text-purple-100/80 leading-relaxed">
-                  View birthdays, photos, calendar, and play ringtones even with Wi-Fi and mobile data off.
+                  Requires an active internet connection. Reminders fire automatically whenever you reconnect.
                 </p>
               </div>
             </div>
@@ -578,28 +578,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             Continue with Google
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              requestNotificationsOnAction();
-              onUseOfflineLocalMode();
-            }}
-            className="mt-3 w-full rounded-xl border border-dashed border-slate-300 dark:border-slate-700 py-2.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors min-h-[44px]"
-          >
-            Continue in Local Device Mode (Offline Only)
-          </button>
-
           <div className="mt-4 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
             <span>
-              Profile photos and custom audio ringtones stay private in local IndexedDB storage.
+              Your birthday records sync securely online to your private account.
             </span>
           </div>
         </section>
       </main>
 
       <footer className="py-4 text-center text-xs text-slate-500 dark:text-slate-400">
-        Developed by Ali Akbar
+        Developed by {developerName?.trim() || 'Ali Akbar'}
       </footer>
     </div>
   );

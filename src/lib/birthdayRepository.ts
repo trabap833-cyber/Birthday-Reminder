@@ -15,15 +15,14 @@ import {
 import type { BirthdayProfile, UserPreferences } from '../types/birthday';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
-  deleteLocalBirthday,
   deletePersonPhoto,
   deleteRingtonesForBirthday,
-  getLocalBirthdaysForOwner,
-  saveLocalBirthday,
-  saveLocalBirthdaysBatch,
-  syncLocalBirthdaysForOwner,
 } from './indexedDbMedia';
-import { cancelNativeAlarmsForProfile, syncNativeAndroidAlarms } from './androidBridge';
+import {
+  cancelNativeAlarmsForProfile,
+  deletePhotoFromNativeAndroid,
+  syncNativeAndroidAlarms,
+} from './androidBridge';
 
 export const LOCAL_SETTINGS_KEY = 'birthday_reminder_prefs_v1';
 
@@ -119,17 +118,13 @@ export async function ensureAndLoadUserProfile(
     savePreferencesLocally(localPrefs);
     return localPrefs;
   } catch (error) {
-    // If offline, return local cached preferences cleanly
-    if (error instanceof Error && error.message.toLowerCase().includes('offline')) {
-      return localPrefs;
-    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
 export async function updateUserPreferencesInCloud(prefs: UserPreferences): Promise<void> {
   savePreferencesLocally(prefs);
-  if (!prefs.uid || prefs.uid === 'local-device') return;
+  if (!prefs.uid) return;
 
   const path = `users/${prefs.uid}`;
   const ref = doc(db, 'users', prefs.uid);
@@ -144,9 +139,6 @@ export async function updateUserPreferencesInCloud(prefs: UserPreferences): Prom
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    if (error instanceof Error && error.message.toLowerCase().includes('offline')) {
-      return;
-    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -156,13 +148,6 @@ export function subscribeToBirthdays(
   onData: (items: BirthdayProfile[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
-  if (ownerId === 'local-device') {
-    getLocalBirthdaysForOwner(ownerId)
-      .then((items) => onData(items))
-      .catch((err) => onError(err instanceof Error ? err : new Error(String(err))));
-    return () => {};
-  }
-
   const q = query(
     collection(db, 'birthdays'),
     where('ownerId', '==', ownerId),
@@ -200,11 +185,6 @@ export function subscribeToBirthdays(
           updatedAtMs: updatedMs,
         };
       });
-      if (!snapshot.metadata.fromCache) {
-        void syncLocalBirthdaysForOwner(ownerId, list);
-      } else {
-        void saveLocalBirthdaysBatch(list);
-      }
       void syncNativeAndroidAlarms(list);
       onData(list);
     },
@@ -222,13 +202,6 @@ export async function saveBirthdayProfile(
   profile: BirthdayProfile,
   isNew: boolean
 ): Promise<void> {
-  await saveLocalBirthday(profile);
-
-  if (profile.ownerId === 'local-device') {
-    await syncNativeAndroidAlarms([profile]);
-    return;
-  }
-
   const path = `birthdays/${profile.id}`;
   const ref = doc(db, 'birthdays', profile.id);
 
@@ -277,7 +250,7 @@ export async function savePhotoPreviewToCloud(
   ownerId: string,
   photoDataUrl: string
 ): Promise<void> {
-  if (!ownerId || ownerId === 'local-device' || !photoDataUrl) return;
+  if (!ownerId || !photoDataUrl) return;
   const path = `photo_previews/${birthdayId}`;
   try {
     await setDoc(doc(db, 'photo_previews', birthdayId), {
@@ -287,9 +260,6 @@ export async function savePhotoPreviewToCloud(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    if (error instanceof Error && error.message.toLowerCase().includes('offline')) {
-      return;
-    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -298,7 +268,7 @@ export async function deletePhotoPreviewFromCloud(
   birthdayId: string,
   ownerId: string
 ): Promise<void> {
-  if (!ownerId || ownerId === 'local-device') return;
+  if (!ownerId) return;
   try {
     await deleteDoc(doc(db, 'photo_previews', birthdayId));
   } catch {
@@ -308,13 +278,11 @@ export async function deletePhotoPreviewFromCloud(
 
 export async function deleteBirthdayProfile(profile: BirthdayProfile): Promise<void> {
   await Promise.all([
-    deleteLocalBirthday(profile.id),
     deletePersonPhoto(profile.id),
     deleteRingtonesForBirthday(profile.id),
     cancelNativeAlarmsForProfile(profile),
+    deletePhotoFromNativeAndroid(profile.id),
   ]);
-
-  if (profile.ownerId === 'local-device') return;
 
   const path = `birthdays/${profile.id}`;
   try {

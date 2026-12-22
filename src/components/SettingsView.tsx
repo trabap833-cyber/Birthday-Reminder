@@ -23,6 +23,7 @@ import {
   getNativeAlarmStatus,
   openAndroidBatterySettings,
   openAndroidExactAlarmSettings,
+  openAndroidOverlaySettings,
   type NativeAlarmStatus,
 } from '../lib/androidBridge';
 import { ringtonePlayer } from '../lib/ringtonePlayer';
@@ -31,7 +32,6 @@ import { PWAInstallButton } from './PWAInstallButton';
 interface SettingsViewProps {
   preferences: UserPreferences;
   birthdays: BirthdayProfile[];
-  isLocalOnlyMode: boolean;
   onUpdatePreferences: (next: UserPreferences) => Promise<void>;
   onRestoreBackup: (
     restoredBirthdays: BirthdayProfile[],
@@ -44,7 +44,6 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   preferences,
   birthdays,
-  isLocalOnlyMode,
   onUpdatePreferences,
   onRestoreBackup,
   onLogout,
@@ -54,6 +53,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     runtime: 'web-pwa',
     exactAlarmSupported: false,
     exactAlarmGranted: 'unknown',
+    overlayGranted: 'unknown',
     batteryOptimizationIgnored: 'unknown',
   });
   const [backupBusy, setBackupBusy] = useState(false);
@@ -225,19 +225,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Default Reminder Schedule */}
       <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
             Default Reminder Schedule
           </h2>
-          {birthdays.length > 0 && (
-            <button
-              type="button"
-              onClick={onTestAlarm}
-              className="px-3.5 py-2 rounded-xl bg-pink-50 dark:bg-pink-950/50 text-pink-700 dark:text-pink-300 text-xs font-semibold min-h-[40px]"
-            >
-              Preview Alarm Screen
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onTestAlarm}
+            className="px-3.5 py-2 rounded-xl bg-pink-50 dark:bg-pink-950/50 text-pink-700 dark:text-pink-300 hover:bg-pink-100 dark:hover:bg-pink-900/60 text-xs font-semibold min-h-[40px]"
+          >
+            Test Alarm & Notification
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
@@ -336,6 +334,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <div className="flex items-center justify-between gap-3">
                 <span>
+                  Display Over Other Apps (Full-Screen Pop-up):{' '}
+                  <strong>
+                    {nativeStatus.overlayGranted === true
+                      ? 'Granted'
+                      : nativeStatus.overlayGranted === false
+                      ? 'Disabled'
+                      : 'Check Settings'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void openAndroidOverlaySettings()}
+                  className="px-3 py-1.5 rounded-lg bg-pink-600 text-white font-semibold"
+                >
+                  Overlay Permission
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span>
                   Battery Optimization Exemption:{' '}
                   <strong>
                     {nativeStatus.batteryOptimizationIgnored === true
@@ -355,10 +372,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           ) : (
             <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed space-y-1.5">
               <p>
-                <strong>What works in the PWA:</strong> Offline browsing, IndexedDB photos and custom per-person ringtones, calendar, ZIP backup/restore, and reminders while the PWA is open or active.
+                <strong>How web alarms work (Online Only):</strong> This app only runs when connected to the internet. Whenever you are online (and the app or browser tab is open), alarms trigger within 5 seconds of your scheduled time—and any reminders missed while offline fire immediately when your internet reconnects.
               </p>
               <p>
-                <strong>What requires the Android Native Companion Build:</strong> Waking the phone when the screen is off, internet is disconnected, and the app is completely terminated uses native Android <code className="font-mono-num">AlarmManager</code>, <code className="font-mono-num">RECEIVE_BOOT_COMPLETED</code>, and <code className="font-mono-num">SCHEDULE_EXACT_ALARM</code> included in the <code className="font-mono-num">android-native/</code> source package.
+                <strong>Browser Notification Status:</strong>{' '}
+                <strong>
+                  {typeof window !== 'undefined' && 'Notification' in window
+                    ? Notification.permission.toUpperCase()
+                    : 'UNSUPPORTED'}
+                </strong>
+                . If blocked, allow notifications in your browser/site settings so alerts pop up on screen.
+              </p>
+              <p>
+                <strong>Full-screen pop-up over other apps when closed:</strong> Standard websites cannot draw over other apps or wake up a phone when the browser tab is completely closed. For guaranteed full-screen pop-up alarms with the person&apos;s photo, details, and custom ringtone while using other apps or when locked, build the native Android APK from <code className="font-mono-num">android-native/</code> and grant <em>Display over other apps</em>, <em>Exact Alarms</em>, and <em>Unrestricted Battery</em> permissions.
               </p>
             </div>
           )}
@@ -367,9 +393,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* PWA Install */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
           <div>
-            <p className="text-sm font-semibold">Install PWA on Home Screen</p>
+            <p className="text-sm font-semibold">Install App on Home Screen</p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Offline-ready standalone experience on Android & iOS
+              Online standalone app shortcut on Android & iOS
             </p>
           </div>
           <PWAInstallButton variant="settings" />
@@ -428,14 +454,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div>
             <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              {isLocalOnlyMode
-                ? 'Local Device Mode (Offline Only)'
-                : preferences.displayName || 'Signed In Account'}
+              {preferences.displayName || 'Signed In Account'}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {isLocalOnlyMode
-                ? 'Data stored strictly on this device. Sign in to sync records privately to Firebase.'
-                : preferences.email || `UID: ${preferences.uid}`}
+              {preferences.email || `UID: ${preferences.uid}`}
             </p>
           </div>
         </div>
@@ -446,7 +468,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-200 dark:border-rose-900/70 px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 min-h-[44px] shrink-0"
         >
           <LogOut className="w-4 h-4" />
-          {isLocalOnlyMode ? 'Sign In / Switch Account' : 'Logout'}
+          Logout
         </button>
       </section>
     </div>

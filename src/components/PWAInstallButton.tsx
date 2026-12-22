@@ -64,7 +64,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
                     Install Birthday Reminder
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Runs offline like a native app without browser bars
+                    Online standalone app shortcut without browser bars
                   </p>
                 </div>
               </div>

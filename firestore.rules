@@ -150,6 +150,31 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAppAbout(data) {
+      return data.keys().hasAll([
+          'creatorName', 'creatorRole', 'bio', 'photoDataUrl',
+          'email', 'phone', 'websiteUrl', 'location', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'creatorName', 'creatorRole', 'bio', 'photoDataUrl',
+          'email', 'phone', 'websiteUrl', 'location', 'updatedBy', 'updatedAt'
+        ])
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 100
+        && data.creatorRole is string && data.creatorRole.size() <= 120
+        && data.bio is string && data.bio.size() <= 2000
+        && data.photoDataUrl is string
+        && data.photoDataUrl.size() <= 220000
+        && (data.photoDataUrl == '' || data.photoDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        && data.email is string && data.email.size() <= 160
+        && data.phone is string && data.phone.size() <= 40
+        && data.websiteUrl is string && data.websiteUrl.size() <= 250
+        && (data.websiteUrl == '' || data.websiteUrl.matches('^https?://.+$'))
+        && data.location is string && data.location.size() <= 120
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // Admin registry (verified admin only)
@@ -244,23 +269,36 @@ service cloud.firestore {
         && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
-    // Public app logo & hero background photo (writable only by verified admin)
+    // Public app configuration: branding & creator About page (writable only by verified admin)
     match /app_config/{configId} {
       allow get: if isValidId(configId);
       allow list: if false;
       allow create: if isAdmin()
         && isValidId(configId)
-        && configId == 'branding'
-        && isValidAppBranding(incoming())
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (configId == 'branding' && isValidAppBranding(incoming())) ||
+          (configId == 'about' && isValidAppAbout(incoming()))
+        );
       allow update: if isAdmin()
         && isValidId(configId)
-        && configId == 'branding'
-        && isValidAppBranding(incoming())
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'logoDataUrl', 'heroBannerDataUrl', 'updatedBy', 'updatedAt'
-        ]);
+        && (
+          (
+            configId == 'branding'
+            && isValidAppBranding(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'logoDataUrl', 'heroBannerDataUrl', 'updatedBy', 'updatedAt'
+            ])
+          ) || (
+            configId == 'about'
+            && isValidAppAbout(incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'creatorName', 'creatorRole', 'bio', 'photoDataUrl',
+              'email', 'phone', 'websiteUrl', 'location', 'updatedBy', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isAdmin() && isValidId(configId);
     }
   }

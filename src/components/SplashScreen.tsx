@@ -4,10 +4,15 @@ import { Cake } from 'lucide-react';
 
 interface SplashScreenProps {
   logoSrc?: string;
+  developerName?: string;
   onComplete: () => void;
 }
 
-export const SplashScreen: React.FC<SplashScreenProps> = ({ logoSrc, onComplete }) => {
+export const SplashScreen: React.FC<SplashScreenProps> = ({
+  logoSrc,
+  developerName,
+  onComplete,
+}) => {
   const [secondsLeft, setSecondsLeft] = useState(5);
 
   useEffect(() => {
@@ -85,7 +90,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ logoSrc, onComplete 
           transition={{ delay: 0.55, duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
           className="mt-4 text-sm sm:text-base text-purple-100/85 max-w-xs"
         >
-          Private celebrations, custom ringtones, and offline-first alarms.
+          Private celebrations, custom ringtones, and smart online alarms.
         </motion.p>
 
         <motion.div
@@ -98,7 +103,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ logoSrc, onComplete 
             Developed by
           </p>
           <p className="mt-1 font-display text-2xl sm:text-3xl font-semibold bg-gradient-to-r from-white via-pink-100 to-violet-200 bg-clip-text text-transparent">
-            Ali Akbar
+            {developerName?.trim() || 'Ali Akbar'}
           </p>
         </motion.div>
       </div>

@@ -62,7 +62,7 @@ export const PersonAvatar: React.FC<PersonAvatarProps> = ({
           const dataUrl = snap.exists() ? snap.data()?.photoDataUrl : null;
           if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
             setPhotoSrc(dataUrl);
-            // Re-hydrate local IndexedDB cache for offline use
+            // Cache preview locally for fast display while online
             try {
               const res = await fetch(dataUrl);
               const blob = await res.blob();

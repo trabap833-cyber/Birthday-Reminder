@@ -6,10 +6,14 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import java.io.File
 
 class BirthdayAlarmReceiver : BroadcastReceiver() {
 
@@ -33,11 +37,16 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
             val ringtonePath = intent.getStringExtra("ringtonePath") ?: ""
             val ringtoneName = intent.getStringExtra("ringtoneName") ?: "Default Celebration Chime"
             val message = intent.getStringExtra("message") ?: "Birthday Reminder"
+            val photoPath = intent.getStringExtra("photoPath") ?: ""
+            val nickname = intent.getStringExtra("nickname") ?: ""
+            val birthDate = intent.getStringExtra("birthDate") ?: ""
+            val mobileNumber = intent.getStringExtra("mobileNumber") ?: ""
+            val notes = intent.getStringExtra("notes") ?: ""
 
             // Remove triggered one-shot entry (upcoming year will be rescheduled on next sync/boot)
             AlarmStorage.removeAlarm(context, alarmId)
 
-            // 1. Start Foreground Service to play individual custom ringtone offline
+            // 1. Start Foreground Service to play individual custom ringtone
             val serviceIntent = Intent(context, AlarmRingtoneService::class.java).apply {
                 action = AlarmRingtoneService.ACTION_START
                 putExtra("alarmId", alarmId)
@@ -50,10 +59,11 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
             }
             ContextCompat.startForegroundService(context, serviceIntent)
 
-            // 2. Post Full-Screen Intent Notification for locked screen wake-up
-            ensureNotificationChannel(context)
+            // 2. Prepare full-screen AlarmActivity Intent with photo & all saved details
             val fullScreenIntent = Intent(context, AlarmActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra("alarmId", alarmId)
                 putExtra("birthdayId", birthdayId)
                 putExtra("personName", personName)
@@ -61,6 +71,11 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
                 putExtra("ringtonePath", ringtonePath)
                 putExtra("ringtoneName", ringtoneName)
                 putExtra("message", message)
+                putExtra("photoPath", photoPath)
+                putExtra("nickname", nickname)
+                putExtra("birthDate", birthDate)
+                putExtra("mobileNumber", mobileNumber)
+                putExtra("notes", notes)
             }
             val fullScreenPendingIntent = PendingIntent.getActivity(
                 context,
@@ -69,6 +84,8 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
+            // 3. Post Full-Screen Intent Notification (handles lockscreen wake-up & fallback)
+            ensureNotificationChannel(context)
             val stopIntent = Intent(context, AlarmRingtoneService::class.java).apply {
                 action = AlarmRingtoneService.ACTION_STOP
             }
@@ -79,22 +96,69 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            val photoBitmap = loadScaledPhoto(context, photoPath, 512)
+            val detailParts = mutableListOf<String>()
+            if (nickname.isNotEmpty()) detailParts.add("\"$nickname\"")
+            if (birthDate.isNotEmpty()) detailParts.add(birthDate)
+            detailParts.add(relationship)
+            val summaryText = "$message · ${detailParts.joinToString(" · ")}"
+
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
                 .setContentTitle("Birthday: $personName")
-                .setContentText("$message ($relationship)")
+                .setContentText(summaryText)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(true)
+                .setContentIntent(fullScreenPendingIntent)
                 .setFullScreenIntent(fullScreenPendingIntent, true)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Alarm", stopPendingIntent)
-                .build()
+
+            if (photoBitmap != null) {
+                builder.setLargeIcon(photoBitmap)
+                builder.setStyle(
+                    NotificationCompat.BigPictureStyle()
+                        .bigPicture(photoBitmap)
+                        .bigLargeIcon(null as Bitmap?)
+                        .setSummaryText(if (notes.isNotEmpty()) "$summaryText\n$notes" else summaryText)
+                )
+            } else if (notes.isNotEmpty()) {
+                builder.setStyle(NotificationCompat.BigTextStyle().bigText("$summaryText\n$notes"))
+            }
 
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(alarmId, notification)
+            nm.notify(alarmId, builder.build())
+
+            // 4. Pop up immediately over other apps when "Display over other apps" permission is granted
+            val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+            if (canOverlay) {
+                try {
+                    context.startActivity(fullScreenIntent)
+                } catch (_: Exception) {
+                    // Notification fullScreenIntent remains active as safe fallback
+                }
+            }
         } finally {
             if (wakeLock.isHeld) wakeLock.release()
+        }
+    }
+
+    private fun loadScaledPhoto(context: Context, relativePath: String, maxSize: Int): Bitmap? {
+        if (relativePath.isEmpty()) return null
+        return try {
+            val file = File(context.filesDir, relativePath)
+            if (!file.exists()) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > maxSize || bounds.outHeight / sample > maxSize) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -105,7 +169,7 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
                 "Birthday Exact Alarms",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Offline exact alarms with per-person custom ringtones"
+                description = "Full-screen exact alarms with per-person photos and custom ringtones"
                 enableVibration(true)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }

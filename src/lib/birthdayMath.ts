@@ -116,8 +116,11 @@ export function computeReminderTriggersForProfile(
 ): ComputedTrigger[] {
   const nextBday = getNextBirthdayDate(profile.birthMonth, profile.birthDay, referenceDate);
   const [hoursStr, minutesStr] = (profile.reminderTime || '09:00').split(':');
-  const hours = Number.parseInt(hoursStr, 10) || 9;
-  const minutes = Number.parseInt(minutesStr, 10) || 0;
+  const parsedHours = Number.parseInt(hoursStr, 10);
+  const parsedMinutes = Number.parseInt(minutesStr, 10);
+  const hours = Number.isNaN(parsedHours) ? 9 : Math.max(0, Math.min(23, parsedHours));
+  const minutes = Number.isNaN(parsedMinutes) ? 0 : Math.max(0, Math.min(59, parsedMinutes));
+  const timeKey = `${String(hours).padStart(2, '0')}${String(minutes).padStart(2, '0')}`;
 
   const triggers: ComputedTrigger[] = [];
 
@@ -166,7 +169,7 @@ export function computeReminderTriggersForProfile(
       scheduleType: schedule,
       triggerDate,
       label,
-      dedupKey: `${profile.id}_${schedule}_${dateKey}`,
+      dedupKey: `${profile.id}_${schedule}_${dateKey}_${timeKey}`,
     });
   }
 

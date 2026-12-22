@@ -16,7 +16,12 @@ data class ScheduledAlarmRecord(
     val triggerAtMillis: Long,
     val ringtonePath: String,
     val ringtoneName: String,
-    val message: String
+    val message: String,
+    val photoPath: String = "",
+    val nickname: String = "",
+    val birthDate: String = "",
+    val mobileNumber: String = "",
+    val notes: String = ""
 )
 
 object AlarmStorage {
@@ -50,7 +55,12 @@ object AlarmStorage {
                     triggerAtMillis = obj.getLong("triggerAtMillis"),
                     ringtonePath = obj.optString("ringtonePath", ""),
                     ringtoneName = obj.optString("ringtoneName", "Default Chime"),
-                    message = obj.optString("message", "Birthday Reminder")
+                    message = obj.optString("message", "Birthday Reminder"),
+                    photoPath = obj.optString("photoPath", ""),
+                    nickname = obj.optString("nickname", ""),
+                    birthDate = obj.optString("birthDate", ""),
+                    mobileNumber = obj.optString("mobileNumber", ""),
+                    notes = obj.optString("notes", "")
                 )
             )
         }
@@ -69,6 +79,11 @@ object AlarmStorage {
                 put("ringtonePath", item.ringtonePath)
                 put("ringtoneName", item.ringtoneName)
                 put("message", item.message)
+                put("photoPath", item.photoPath)
+                put("nickname", item.nickname)
+                put("birthDate", item.birthDate)
+                put("mobileNumber", item.mobileNumber)
+                put("notes", item.notes)
             }
             arr.put(obj)
         }
@@ -90,6 +105,11 @@ object AlarmStorage {
             putExtra("ringtonePath", record.ringtonePath)
             putExtra("ringtoneName", record.ringtoneName)
             putExtra("message", record.message)
+            putExtra("photoPath", record.photoPath)
+            putExtra("nickname", record.nickname)
+            putExtra("birthDate", record.birthDate)
+            putExtra("mobileNumber", record.mobileNumber)
+            putExtra("notes", record.notes)
         }
 
         val pendingIntent = PendingIntent.getBroadcast(

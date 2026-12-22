@@ -14,6 +14,7 @@ import {
   Bell,
   Calendar as CalendarIcon,
   ExternalLink,
+  Info,
   LayoutDashboard,
   Music,
   Plus,
@@ -41,19 +42,22 @@ import {
   ensureAndLoadUserProfile,
   loadPreferencesLocally,
   saveBirthdayProfile,
-  savePreferencesLocally,
   subscribeToBirthdays,
   updateUserPreferencesInCloud,
 } from './lib/birthdayRepository';
-import { getLocalBirthdaysForOwner } from './lib/indexedDbMedia';
 import {
   DEFAULT_APP_LOGO,
   loadCachedBranding,
   subscribeToAppBranding,
   type AppBranding,
 } from './lib/brandingService';
+import {
+  loadCachedAbout,
+  subscribeToAppAbout,
+  type AppAbout,
+} from './lib/aboutService';
 import { ringtonePlayer } from './lib/ringtonePlayer';
-import { checkDueReminders } from './lib/reminderEngine';
+import { checkDueReminders, showBrowserNotification } from './lib/reminderEngine';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { SplashScreen } from './components/SplashScreen';
 import { AuthScreen, mapFirebaseAuthError } from './components/AuthScreen';
@@ -61,31 +65,28 @@ import { DashboardView } from './components/DashboardView';
 import { CalendarView } from './components/CalendarView';
 import { RingtonesView } from './components/RingtonesView';
 import { SettingsView } from './components/SettingsView';
+import { AboutView } from './components/AboutView';
 import { BirthdayFormModal } from './components/BirthdayFormModal';
 import { ProfileDetailModal } from './components/ProfileDetailModal';
 import { ActiveAlarmOverlay } from './components/ActiveAlarmOverlay';
-import { PWAInstallButton } from './components/PWAInstallButton';
-import { AdminPanelView } from './components/AdminPanelView';
+import { AutoInstallBanner } from './components/AutoInstallBanner';
+import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
+import { AdminPanelView, type AdminSectionTab } from './components/AdminPanelView';
 
-type ActiveTab = 'dashboard' | 'calendar' | 'ringtones' | 'settings' | 'admin';
+type ActiveTab = 'dashboard' | 'calendar' | 'ringtones' | 'settings' | 'about' | 'admin';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'imshaka91@gmail.com';
-const LOCAL_MODE_KEY = 'birthday_reminder_local_mode_v1';
 
 export default function App() {
   const isOnline = useOnlineStatus();
+  const wasOfflineRef = useRef(!isOnline);
 
   const [showSplash, setShowSplash] = useState<boolean>(true);
 
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [localOnlyMode, setLocalOnlyMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(LOCAL_MODE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [reconnectingNote, setReconnectingNote] = useState<string | null>(null);
 
   const [preferences, setPreferences] = useState<UserPreferences>(() =>
     loadPreferencesLocally()
@@ -117,6 +118,8 @@ export default function App() {
   );
   const [notifPromptDismissed, setNotifPromptDismissed] = useState(false);
   const [branding, setBranding] = useState<AppBranding>(() => loadCachedBranding());
+  const [aboutContent, setAboutContent] = useState<AppAbout>(() => loadCachedAbout());
+  const [adminInitialSection, setAdminInitialSection] = useState<AdminSectionTab>('activity');
 
   const snoozeTimerRef = useRef<number | null>(null);
 
@@ -138,6 +141,11 @@ export default function App() {
   // Subscribe to Admin-managed app logo & hero background photo
   useEffect(() => {
     return subscribeToAppBranding(setBranding);
+  }, []);
+
+  // Subscribe to Admin-managed public About page content
+  useEffect(() => {
+    return subscribeToAppAbout(setAboutContent);
   }, []);
 
   // Dynamically update browser favicon when Admin customizes the logo
@@ -311,15 +319,33 @@ export default function App() {
     };
   }, [firebaseUser, isEmailVerified]);
 
-  const effectiveOwnerId = firebaseUser
-    ? firebaseUser.uid
-    : localOnlyMode
-    ? 'local-device'
-    : null;
+  const effectiveOwnerId = firebaseUser ? firebaseUser.uid : null;
+
+  // Unlock Web Audio API on the user's first tap/click so scheduled alarms can ring
+  useEffect(() => {
+    const onGesture = () => {
+      ringtonePlayer.unlockAudio();
+    };
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    window.addEventListener('keydown', onGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+    };
+  }, []);
+
+  // Stop any playing audio immediately when internet disconnects
+  useEffect(() => {
+    if (!isOnline) {
+      ringtonePlayer.stop();
+      setAudioBlocked(false);
+      wasOfflineRef.current = true;
+    }
+  }, [isOnline]);
 
   // Automatically request Notification permission when entering the main app screen
   useEffect(() => {
-    if (showSplash || !effectiveOwnerId) return;
+    if (showSplash || !effectiveOwnerId || !isOnline) return;
     if (typeof window === 'undefined' || !('Notification' in window)) return;
     setNotifPermission(Notification.permission);
     if (Notification.permission === 'default') {
@@ -331,12 +357,14 @@ export default function App() {
         // Browsers that require a direct tap will show the top permission bar
       }
     }
-  }, [showSplash, effectiveOwnerId]);
+  }, [showSplash, effectiveOwnerId, isOnline]);
 
-  // Load user preferences & subscribe to birthdays
+  // Load user preferences & subscribe to birthdays (strictly online from Firestore)
   useEffect(() => {
-    if (!authReady || !effectiveOwnerId) {
-      setBirthdays([]);
+    if (!authReady || !effectiveOwnerId || !isOnline) {
+      if (!effectiveOwnerId) {
+        setBirthdays([]);
+      }
       setLoadingBirthdays(false);
       return;
     }
@@ -344,9 +372,7 @@ export default function App() {
     setLoadingBirthdays(true);
     setSyncError(null);
 
-    if (effectiveOwnerId === 'local-device') {
-      setPreferences(loadPreferencesLocally('local-device', 'Local User', ''));
-    } else if (firebaseUser) {
+    if (firebaseUser) {
       void ensureAndLoadUserProfile(
         firebaseUser.uid,
         firebaseUser.displayName || '',
@@ -364,19 +390,12 @@ export default function App() {
         });
     }
 
-    // Load local IndexedDB mirror immediately for zero-latency offline startup
-    void getLocalBirthdaysForOwner(effectiveOwnerId).then((cached) => {
-      if (cached.length > 0) {
-        setBirthdays(cached);
-        setLoadingBirthdays(false);
-      }
-    });
-
     const unsub = subscribeToBirthdays(
       effectiveOwnerId,
       (items) => {
         setBirthdays(items);
         setLoadingBirthdays(false);
+        setSyncError(null);
       },
       (err) => {
         setSyncError(err.message);
@@ -385,43 +404,61 @@ export default function App() {
     );
 
     return unsub;
-  }, [authReady, effectiveOwnerId, firebaseUser]);
+  }, [authReady, effectiveOwnerId, firebaseUser, isOnline]);
 
   const handleTriggerAlert = useCallback(
     (alert: ActiveReminderAlert) => {
       setActiveAlert(alert);
+      setAudioBlocked(false);
       if (preferences.soundEnabled) {
-        void ringtonePlayer.playForPerson(
-          alert.birthday.id,
-          alert.birthday.ringtoneId,
-          true
-        );
+        void ringtonePlayer
+          .playForPerson(alert.birthday.id, alert.birthday.ringtoneId, true)
+          .then((res) => {
+            if (!res.started && res.blockedByBrowser) {
+              setAudioBlocked(true);
+            }
+          });
       }
     },
     [preferences.soundEnabled]
   );
 
-  // Smart reminder engine loop
+  // Smart reminder engine loop (ONLY runs while online; immediately catches up on reconnect)
   useEffect(() => {
-    if (!effectiveOwnerId || birthdays.length === 0) return;
+    if (!effectiveOwnerId || !isOnline || birthdays.length === 0) return;
 
     const runCheck = () => {
-      if (activeAlert) return;
+      if (!navigator.onLine || activeAlert) return;
       void checkDueReminders(birthdays, handleTriggerAlert);
     };
 
+    if (wasOfflineRef.current) {
+      wasOfflineRef.current = false;
+      setReconnectingNote('Back online — checking due birthday reminders...');
+      window.setTimeout(() => setReconnectingNote(null), 4000);
+    }
+
     runCheck();
-    const intervalId = window.setInterval(runCheck, 20000);
+    const intervalId = window.setInterval(runCheck, 5000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') runCheck();
     };
+    const onFocus = () => runCheck();
+    const onOnline = () => {
+      wasOfflineRef.current = false;
+      runCheck();
+    };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
 
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
     };
-  }, [effectiveOwnerId, birthdays, activeAlert, handleTriggerAlert]);
+  }, [effectiveOwnerId, isOnline, birthdays, activeAlert, handleTriggerAlert]);
 
   const handleSplashDone = useCallback(() => {
     setShowSplash(false);
@@ -450,6 +487,7 @@ export default function App() {
   };
 
   const handleToggleRingtone = async (profile: BirthdayProfile) => {
+    ringtonePlayer.unlockAudio();
     if (playingKey === profile.id) {
       ringtonePlayer.stop();
       return;
@@ -462,29 +500,29 @@ export default function App() {
   };
 
   const handleSaveProfile = async (profile: BirthdayProfile, isNew: boolean) => {
+    if (!isOnline) {
+      throw new Error('Internet connection required to save birthday records.');
+    }
+    ringtonePlayer.unlockAudio();
     await saveBirthdayProfile(profile, isNew);
     setPhotoVersion((v) => v + 1);
-
-    // Refresh local list immediately for local-device mode or instant UI feedback
-    if (profile.ownerId === 'local-device') {
-      const updated = await getLocalBirthdaysForOwner('local-device');
-      setBirthdays(updated);
-    }
   };
 
   const handleDeleteProfile = async (profile: BirthdayProfile) => {
+    if (!isOnline) {
+      throw new Error('Internet connection required to delete birthday records.');
+    }
     ringtonePlayer.stop();
     await deleteBirthdayProfile(profile);
-    if (profile.ownerId === 'local-device') {
-      const updated = await getLocalBirthdaysForOwner('local-device');
-      setBirthdays(updated);
-    }
   };
 
   const handleRestoreBackup = async (
     restoredBirthdays: BirthdayProfile[],
     restoredSettings: Partial<UserPreferences> | null
   ) => {
+    if (!isOnline) {
+      throw new Error('Internet connection required to restore backups.');
+    }
     for (const item of restoredBirthdays) {
       const exists = birthdays.some((b) => b.id === item.id);
       await saveBirthdayProfile(item, !exists);
@@ -506,38 +544,38 @@ export default function App() {
       await handleUpdatePreferences(merged);
     }
     setPhotoVersion((v) => v + 1);
-    if (effectiveOwnerId === 'local-device') {
-      const updated = await getLocalBirthdaysForOwner('local-device');
-      setBirthdays(updated);
-    }
   };
 
   const handleLogout = async () => {
     ringtonePlayer.stop();
-    if (localOnlyMode && !firebaseUser) {
-      try {
-        localStorage.removeItem(LOCAL_MODE_KEY);
-      } catch {
-        // ignore
-      }
-      setLocalOnlyMode(false);
-      return;
-    }
     await signOut(auth);
   };
 
   const handleStopAlarm = () => {
     ringtonePlayer.stop();
+    setAudioBlocked(false);
     setActiveAlert(null);
+  };
+
+  const handlePlayAudioManually = () => {
+    if (!activeAlert) return;
+    ringtonePlayer.unlockAudio();
+    void ringtonePlayer
+      .playForPerson(activeAlert.birthday.id, activeAlert.birthday.ringtoneId, true)
+      .then((res) => {
+        setAudioBlocked(!res.started && res.blockedByBrowser);
+      });
   };
 
   const handleSnoozeAlarm = () => {
     const snoozed = activeAlert;
     ringtonePlayer.stop();
+    setAudioBlocked(false);
     setActiveAlert(null);
     if (!snoozed) return;
     if (snoozeTimerRef.current) window.clearTimeout(snoozeTimerRef.current);
     snoozeTimerRef.current = window.setTimeout(() => {
+      if (!navigator.onLine) return;
       handleTriggerAlert({
         ...snoozed,
         triggerLabel: `Snoozed Reminder · ${snoozed.birthday.fullName}`,
@@ -546,14 +584,50 @@ export default function App() {
     }, 10 * 60 * 1000);
   };
 
-  const handleEnableLocalMode = () => {
-    try {
-      localStorage.setItem(LOCAL_MODE_KEY, '1');
-    } catch {
-      // ignore
+  const handleTestAlarm = async () => {
+    ringtonePlayer.unlockAudio();
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        try {
+          const res = await Notification.requestPermission();
+          setNotifPermission(res);
+        } catch {
+          // ignore
+        }
+      }
     }
-    setLocalOnlyMode(true);
-    savePreferencesLocally(loadPreferencesLocally('local-device', 'Local User', ''));
+    const sampleProfile: BirthdayProfile = birthdays[0] || {
+      id: 'test_alarm_preview',
+      ownerId: effectiveOwnerId || 'test',
+      fullName: 'Test Birthday Alarm',
+      nickname: '',
+      dateOfBirth: '2000-01-01',
+      birthMonth: new Date().getMonth() + 1,
+      birthDay: new Date().getDate(),
+      birthYear: 2000,
+      mobileNumber: '',
+      relationship: 'Friend',
+      notes: '',
+      reminderTime: preferences.defaultReminderTime || '09:00',
+      reminderSchedules: ['on_birthday'],
+      customReminderDateTime: '',
+      hasLocalPhoto: false,
+      ringtoneId: '',
+      ringtoneName: 'Default Celebration Chime',
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+    await showBrowserNotification(
+      `Birthday Reminder Test: ${sampleProfile.fullName}`,
+      'If you see this and hear the chime, your browser alarms are working!'
+    );
+    handleTriggerAlert({
+      dedupKey: `preview_${Date.now()}`,
+      birthday: sampleProfile,
+      scheduleType: 'on_birthday',
+      triggerLabel: `Alarm & Notification Test`,
+      triggeredAt: Date.now(),
+    });
   };
 
   return (
@@ -562,25 +636,51 @@ export default function App() {
         {showSplash && (
           <SplashScreen
             logoSrc={branding.logoDataUrl || undefined}
+            developerName={aboutContent.creatorName}
             onComplete={handleSplashDone}
           />
         )}
       </AnimatePresence>
 
-      {!authReady ? (
+      {!isOnline ? (
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-6">
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 text-center shadow-sm space-y-4">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center">
+              <WifiOff className="w-7 h-7" />
+            </div>
+            <h1 className="font-display text-2xl font-bold tracking-tight">
+              Internet Connection Required
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              Birthday Reminder works online only. Connect to Wi-Fi or mobile data to access your account—your due birthday reminders will trigger automatically as soon as you reconnect.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="w-full rounded-xl bg-gradient-to-r from-violet-700 to-pink-600 hover:from-violet-800 hover:to-pink-700 text-white font-semibold text-sm py-3 px-4 min-h-[46px]"
+            >
+              Retry Connection
+            </button>
+          </div>
+        </div>
+      ) : !authReady ? (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
           <div className="w-8 h-8 rounded-full border-2 border-violet-600 border-t-transparent animate-spin" />
         </div>
       ) : !effectiveOwnerId ? (
-        <AuthScreen
-          logoSrc={branding.logoDataUrl || undefined}
-          heroBannerSrc={branding.heroBannerDataUrl || undefined}
-          onUseOfflineLocalMode={handleEnableLocalMode}
-          theme={preferences.theme}
-          onToggleTheme={handleToggleTheme}
-        />
+        <>
+          {!showSplash && <AutoInstallBanner logoSrc={branding.logoDataUrl || undefined} />}
+          <AuthScreen
+            logoSrc={branding.logoDataUrl || undefined}
+            heroBannerSrc={branding.heroBannerDataUrl || undefined}
+            developerName={aboutContent.creatorName}
+            theme={preferences.theme}
+            onToggleTheme={handleToggleTheme}
+          />
+        </>
       ) : (
         <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-0">
+          {!showSplash && <AutoInstallBanner logoSrc={branding.logoDataUrl || undefined} />}
           {/* Desktop / Mobile Top Bar (Strict 3-zone contract) */}
           <header className="sticky top-0 z-30 backdrop-blur-md bg-white/85 dark:bg-slate-950/85 border-b border-slate-200/80 dark:border-slate-800/80 pt-safe">
             <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
@@ -609,6 +709,7 @@ export default function App() {
                     { id: 'calendar', label: 'Calendar' },
                     { id: 'ringtones', label: 'Ringtones' },
                     { id: 'settings', label: 'Settings' },
+                    { id: 'about', label: 'About' },
                     ...(isAdminVerified ? [{ id: 'admin', label: 'Admin' }] : []),
                   ] as { id: ActiveTab; label: string }[]
                 ).map((item) => (
@@ -627,11 +728,8 @@ export default function App() {
                 ))}
               </nav>
 
-              {/* Zone 3: Single Primary Action (+ compact install trigger on mobile/desktop if needed) */}
+              {/* Zone 3: Single Primary Action */}
               <div className="flex items-center gap-2 shrink-0">
-                <div className="md:hidden">
-                  <PWAInstallButton variant="header" />
-                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -913,9 +1011,15 @@ export default function App() {
                 );
               })()}
 
+            {reconnectingNote && (
+              <div className="mb-5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 p-3.5 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+                {reconnectingNote}
+              </div>
+            )}
+
             {syncError && (
               <div className="mb-5 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 p-4 text-xs text-amber-800 dark:text-amber-200">
-                Sync notice: Showing locally cached offline data ({syncError}).
+                Sync error: {syncError}
               </div>
             )}
 
@@ -962,30 +1066,32 @@ export default function App() {
                 onToggleRingtone={handleToggleRingtone}
                 onUpdateProfile={(updated) => handleSaveProfile(updated, false)}
               />
+            ) : activeTab === 'about' ? (
+              <AboutView
+                about={aboutContent}
+                isAdmin={isAdminVerified}
+                onEditInAdmin={() => {
+                  setAdminInitialSection('about');
+                  setActiveTab('admin');
+                }}
+              />
             ) : activeTab === 'admin' && isAdminVerified && firebaseUser ? (
               <AdminPanelView
                 currentUid={firebaseUser.uid}
                 currentEmail={firebaseUser.email || BOOTSTRAP_ADMIN_EMAIL}
                 branding={branding}
+                about={aboutContent}
+                initialSection={adminInitialSection}
               />
             ) : (
               <SettingsView
                 preferences={preferences}
                 birthdays={birthdays}
-                isLocalOnlyMode={localOnlyMode && !firebaseUser}
                 onUpdatePreferences={handleUpdatePreferences}
                 onRestoreBackup={handleRestoreBackup}
                 onLogout={handleLogout}
                 onTestAlarm={() => {
-                  if (birthdays[0]) {
-                    handleTriggerAlert({
-                      dedupKey: `preview_${Date.now()}`,
-                      birthday: birthdays[0],
-                      scheduleType: 'on_birthday',
-                      triggerLabel: `Alarm Preview for ${birthdays[0].fullName}`,
-                      triggeredAt: Date.now(),
-                    });
-                  }
+                  void handleTestAlarm();
                 }}
               />
             )}
@@ -993,7 +1099,13 @@ export default function App() {
 
           {/* Persistent Developer Footer */}
           <footer className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 border-t border-slate-200/60 dark:border-slate-800/60">
-            Developed by Ali Akbar
+            <button
+              type="button"
+              onClick={() => setActiveTab('about')}
+              className="hover:text-violet-700 dark:hover:text-violet-300 transition-colors"
+            >
+              Developed by {aboutContent.creatorName || 'Ali Akbar'}
+            </button>
           </footer>
 
           {/* Mobile Thumb-Zone Bottom Tab Bar */}
@@ -1001,83 +1113,92 @@ export default function App() {
             aria-label="Mobile navigation"
             className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe"
           >
-            <div className={`grid ${isAdminVerified ? 'grid-cols-5' : 'grid-cols-4'} items-center h-16`}>
+            <div className={`grid ${isAdminVerified ? 'grid-cols-6' : 'grid-cols-5'} items-center h-16`}>
               <button
                 type="button"
                 onClick={() => setActiveTab('dashboard')}
-                className={`flex flex-col items-center justify-center min-h-[44px] ${
+                className={`flex flex-col items-center justify-center min-h-[44px] px-0.5 ${
                   activeTab === 'dashboard'
                     ? 'text-violet-700 dark:text-violet-300'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 <LayoutDashboard className="w-5 h-5" />
-                <span className="text-[11px] font-medium mt-1">Home</span>
+                <span className="text-[10px] font-medium mt-1 truncate max-w-full">Home</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('calendar')}
-                className={`flex flex-col items-center justify-center min-h-[44px] ${
+                className={`flex flex-col items-center justify-center min-h-[44px] px-0.5 ${
                   activeTab === 'calendar'
                     ? 'text-violet-700 dark:text-violet-300'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 <CalendarIcon className="w-5 h-5" />
-                <span className="text-[11px] font-medium mt-1">Calendar</span>
+                <span className="text-[10px] font-medium mt-1 truncate max-w-full">Calendar</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('ringtones')}
-                className={`flex flex-col items-center justify-center min-h-[44px] ${
+                className={`flex flex-col items-center justify-center min-h-[44px] px-0.5 ${
                   activeTab === 'ringtones'
                     ? 'text-violet-700 dark:text-violet-300'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 <Music className="w-5 h-5" />
-                <span className="text-[11px] font-medium mt-1">Ringtones</span>
+                <span className="text-[10px] font-medium mt-1 truncate max-w-full">Ringtones</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setActiveTab('settings')}
-                className={`flex flex-col items-center justify-center min-h-[44px] ${
+                className={`flex flex-col items-center justify-center min-h-[44px] px-0.5 ${
                   activeTab === 'settings'
                     ? 'text-violet-700 dark:text-violet-300'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
                 <SettingsIcon className="w-5 h-5" />
-                <span className="text-[11px] font-medium mt-1">Settings</span>
+                <span className="text-[10px] font-medium mt-1 truncate max-w-full">Settings</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('about')}
+                className={`flex flex-col items-center justify-center min-h-[44px] px-0.5 ${
+                  activeTab === 'about'
+                    ? 'text-violet-700 dark:text-violet-300'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Info className="w-5 h-5" />
+                <span className="text-[10px] font-medium mt-1 truncate max-w-full">About</span>
               </button>
 
               {isAdminVerified && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab('admin')}
-                  className={`flex flex-col items-center justify-center min-h-[44px] ${
+                  onClick={() => {
+                    setAdminInitialSection('activity');
+                    setActiveTab('admin');
+                  }}
+                  className={`flex flex-col items-center justify-center min-h-[44px] px-0.5 ${
                     activeTab === 'admin'
                       ? 'text-violet-700 dark:text-violet-300'
                       : 'text-slate-500 dark:text-slate-400'
                   }`}
                 >
                   <ShieldCheck className="w-5 h-5" />
-                  <span className="text-[11px] font-medium mt-1">Admin</span>
+                  <span className="text-[10px] font-medium mt-1 truncate max-w-full">Admin</span>
                 </button>
               )}
             </div>
           </nav>
 
-          {/* Offline Mode Banner */}
-          {!isOnline && (
-            <div className="fixed bottom-20 md:bottom-4 left-4 z-40 inline-flex items-center gap-2 rounded-xl bg-amber-600 text-white px-3.5 py-2 text-xs font-semibold shadow-lg">
-              <WifiOff className="w-3.5 h-3.5" />
-              <span>Offline Mode — Local data & ringtones active</span>
-            </div>
-          )}
         </div>
       )}
 
@@ -1113,10 +1234,24 @@ export default function App() {
         />
       )}
 
+      {!showSplash && isOnline && !activeAlert && (
+        <FloatingWhatsAppButton
+          phone={aboutContent.phone}
+          creatorName={aboutContent.creatorName}
+          isAdmin={isAdminVerified}
+          onConfigureNumber={() => {
+            setAdminInitialSection('about');
+            setActiveTab('admin');
+          }}
+        />
+      )}
+
       {activeAlert && (
         <ActiveAlarmOverlay
           alert={activeAlert}
           photoVersion={photoVersion}
+          audioBlocked={audioBlocked}
+          onPlayAudioManually={handlePlayAudioManually}
           onStop={handleStopAlarm}
           onSnooze={handleSnoozeAlarm}
         />

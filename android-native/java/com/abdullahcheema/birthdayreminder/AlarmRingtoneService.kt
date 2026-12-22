@@ -87,28 +87,32 @@ class AlarmRingtoneService : Service() {
     private fun startAudioAndVibration(relativeRingtonePath: String) {
         stopAlarmPlayback()
 
-        val audioUri: Uri = if (relativeRingtonePath.isNotEmpty()) {
+        val defaultUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val audioUri: Uri? = if (relativeRingtonePath.isNotEmpty()) {
             val localFile = File(filesDir, relativeRingtonePath)
             if (localFile.exists()) {
                 Uri.fromFile(localFile)
             } else {
-                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                defaultUri
             }
         } else {
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            defaultUri
         }
 
-        mediaPlayer = MediaPlayer().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            setDataSource(applicationContext, audioUri)
-            isLooping = true
-            prepare()
-            start()
+        if (audioUri != null) {
+            try {
+                playUri(audioUri)
+            } catch (_: Exception) {
+                if (defaultUri != null && defaultUri != audioUri) {
+                    try {
+                        playUri(defaultUri)
+                    } catch (_: Exception) {
+                        // Keep vibration active even if audio device is unavailable
+                    }
+                }
+            }
         }
 
         vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -125,6 +129,25 @@ class AlarmRingtoneService : Service() {
         } else {
             @Suppress("DEPRECATION")
             vibrator?.vibrate(pattern, 0)
+        }
+    }
+
+    private fun playUri(uri: Uri) {
+        mediaPlayer?.let {
+            if (it.isPlaying) it.stop()
+            it.release()
+        }
+        mediaPlayer = MediaPlayer().apply {
+            setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            setDataSource(applicationContext, uri)
+            isLooping = true
+            prepare()
+            start()
         }
     }
 

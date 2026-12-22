@@ -1,22 +1,26 @@
 import type { ActiveReminderAlert, BirthdayProfile } from '../types/birthday';
 import { computeReminderTriggersForProfile } from './birthdayMath';
 import {
-  getPersonPhoto,
   hasNotificationFired,
   markNotificationFired,
 } from './indexedDbMedia';
 
 /**
- * Evaluates due birthday reminders for open PWA sessions and prevents duplicate triggers.
- * Window: triggers reminders whose scheduled time occurred within the past 12 hours up to now,
- * and have not already been marked fired in IndexedDB.
+ * Evaluates due birthday reminders for open, ONLINE sessions and prevents duplicate triggers.
+ * Window: triggers reminders whose scheduled time occurred within the past 24 hours up to now,
+ * so when the user comes back online after being offline, missed reminders fire immediately.
  */
 export async function checkDueReminders(
   profiles: BirthdayProfile[],
   onTriggerAlert: (alert: ActiveReminderAlert) => void
 ): Promise<void> {
+  // Online-only policy: do not trigger reminders while offline
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
+
   const now = Date.now();
-  const maxPastWindowMs = 12 * 60 * 60 * 1000;
+  const maxPastWindowMs = 24 * 60 * 60 * 1000;
 
   for (const profile of profiles) {
     const triggers = computeReminderTriggersForProfile(profile, new Date(now));
@@ -31,7 +35,11 @@ export async function checkDueReminders(
         await markNotificationFired(trigger.dedupKey);
 
         // Fire browser / PWA notification if permitted
-        await showBrowserNotification(profile, trigger.label);
+        await showBrowserNotification(
+          `Birthday Reminder: ${profile.fullName}`,
+          `${trigger.label} (${profile.relationship})`,
+          `bday-${profile.id}-${trigger.dedupKey}`
+        );
 
         onTriggerAlert({
           dedupKey: trigger.dedupKey,
@@ -47,31 +55,25 @@ export async function checkDueReminders(
 }
 
 export async function showBrowserNotification(
-  profile: BirthdayProfile,
-  bodyText: string
-): Promise<void> {
-  if (typeof window === 'undefined' || !('Notification' in window)) return;
-  if (Notification.permission !== 'granted') return;
-
-  let iconUrl = '/pwa-192x192.png';
-  let revokeAfter: string | null = null;
-  try {
-    const photo = await getPersonPhoto(profile.id);
-    if (photo?.blob) {
-      iconUrl = URL.createObjectURL(photo.blob);
-      revokeAfter = iconUrl;
-    }
-  } catch {
-    // Fallback to app icon
+  title: string,
+  bodyText: string,
+  tag = `bday-alert-${Date.now()}`
+): Promise<{ shown: boolean; reason?: string }> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return { shown: false, reason: 'Notifications are not supported in this browser.' };
+  }
+  if (Notification.permission !== 'granted') {
+    return { shown: false, reason: `Notification permission is "${Notification.permission}".` };
   }
 
-  const title = `Birthday Reminder: ${profile.fullName}`;
+  // Use a stable HTTPS/origin icon URL instead of blob: URLs, which Service Workers often reject
   const options: NotificationOptions = {
-    body: `${bodyText} (${profile.relationship})`,
-    icon: iconUrl,
+    body: bodyText,
+    icon: '/pwa-192x192.png',
     badge: '/pwa-192x192.png',
-    tag: `bday-${profile.id}`,
+    tag,
     requireInteraction: true,
+    silent: false,
   };
 
   try {
@@ -79,22 +81,28 @@ export async function showBrowserNotification(
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg) {
         await reg.showNotification(title, options);
-      } else {
-        new Notification(title, options);
+        return { shown: true };
       }
-    } else {
-      new Notification(title, options);
     }
-  } catch {
-    // Fallback if SW notification fails
+    const n = new Notification(title, options);
+    n.onclick = () => {
+      window.focus();
+      n.close();
+    };
+    return { shown: true };
+  } catch (err) {
     try {
-      new Notification(title, options);
+      const n = new Notification(title, options);
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+      return { shown: true };
     } catch {
-      // Ignore if environment blocks Notification constructor
-    }
-  } finally {
-    if (revokeAfter) {
-      window.setTimeout(() => URL.revokeObjectURL(revokeAfter!), 10000);
+      return {
+        shown: false,
+        reason: err instanceof Error ? err.message : 'Browser blocked notification display.',
+      };
     }
   }
 }

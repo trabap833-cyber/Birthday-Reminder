@@ -277,7 +277,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Start your private birthday calendar
             </h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-lg leading-relaxed">
-              Add family members and friends with their photos, gift notes, multi-day reminder schedules, and individual custom ringtones stored offline on your device.
+              Add family members and friends with their photos, gift notes, multi-day reminder schedules, and individual custom ringtones synced online to your account.
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
               <button

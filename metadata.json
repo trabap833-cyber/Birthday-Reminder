@@ -1,6 +1,6 @@
 {
   "name": "Birthday Reminder",
-  "description": "Offline-first Birthday Reminder PWA with Firebase sync, per-person custom ringtones, interactive calendar, ZIP backup/restore, and Android native exact alarm integration. Developed by Ali Akbar.",
+  "description": "Online Birthday Reminder app with Firebase sync, per-person custom ringtones, interactive calendar, ZIP backup/restore, and Android native exact alarm integration. Developed by Ali Akbar.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

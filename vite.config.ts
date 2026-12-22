@@ -17,7 +17,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'Birthday Reminder',
           short_name: 'Birthday Reminder',
-          description: 'Offline-first Birthday Reminder PWA with custom per-person ringtones, calendar, and ZIP backup. Developed by Ali Akbar.',
+          description: 'Online Birthday Reminder app with custom per-person ringtones, calendar, and ZIP backup. Developed by Ali Akbar.',
           theme_color: '#6d28d9',
           background_color: '#0f0a1e',
           display: 'standalone',
@@ -50,38 +50,12 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           skipWaiting: true,
           clientsClaim: true,
-          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,woff,woff2}'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/__\/auth/],
+          globPatterns: [],
+          navigateFallback: null,
           runtimeCaching: [
             {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
+              urlPattern: /^https?:\/\/.*/i,
+              handler: 'NetworkOnly',
             },
           ],
         },

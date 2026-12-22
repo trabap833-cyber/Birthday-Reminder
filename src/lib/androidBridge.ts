@@ -1,5 +1,5 @@
 import type { BirthdayProfile } from '../types/birthday';
-import { computeReminderTriggersForProfile } from './birthdayMath';
+import { computeReminderTriggersForProfile, formatBirthdayDate } from './birthdayMath';
 
 interface CapacitorAlarmPlugin {
   scheduleBirthdayAlarm: (payload: {
@@ -11,10 +11,17 @@ interface CapacitorAlarmPlugin {
     ringtonePath: string;
     ringtoneName: string;
     message: string;
+    photoPath: string;
+    nickname: string;
+    birthDate: string;
+    mobileNumber: string;
+    notes: string;
   }) => Promise<{ scheduled: boolean }>;
   cancelBirthdayAlarm: (payload: { alarmId: number }) => Promise<{ cancelled: boolean }>;
   canScheduleExactAlarms: () => Promise<{ allowed: boolean }>;
   openExactAlarmSettings: () => Promise<void>;
+  canDrawOverlays: () => Promise<{ allowed: boolean }>;
+  openOverlaySettings: () => Promise<void>;
   openBatteryOptimizationSettings: () => Promise<void>;
   isIgnoringBatteryOptimizations: () => Promise<{ ignoring: boolean }>;
   saveRingtoneFile: (payload: {
@@ -22,6 +29,11 @@ interface CapacitorAlarmPlugin {
     fileName: string;
     base64Data: string;
   }) => Promise<{ nativePath: string }>;
+  savePhotoFile: (payload: {
+    birthdayId: string;
+    base64Data: string;
+  }) => Promise<{ nativePath: string }>;
+  deletePhotoFile: (payload: { birthdayId: string }) => Promise<{ deleted: boolean }>;
 }
 
 interface CapacitorWindow extends Window {
@@ -38,6 +50,7 @@ export interface NativeAlarmStatus {
   runtime: 'android-capacitor' | 'web-pwa';
   exactAlarmSupported: boolean;
   exactAlarmGranted: boolean | 'unknown';
+  overlayGranted: boolean | 'unknown';
   batteryOptimizationIgnored: boolean | 'unknown';
 }
 
@@ -63,6 +76,20 @@ export function deterministicAlarmId(birthdayId: string, scheduleKey: string): n
   return Math.abs(hash) % 2000000000;
 }
 
+function safeNativeFileName(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9._-]/g, '_');
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
 export async function getNativeAlarmStatus(): Promise<NativeAlarmStatus> {
   const plugin = getPlugin();
   if (!plugin) {
@@ -70,19 +97,22 @@ export async function getNativeAlarmStatus(): Promise<NativeAlarmStatus> {
       runtime: 'web-pwa',
       exactAlarmSupported: false,
       exactAlarmGranted: 'unknown',
+      overlayGranted: 'unknown',
       batteryOptimizationIgnored: 'unknown',
     };
   }
 
   try {
-    const [exactRes, batteryRes] = await Promise.all([
+    const [exactRes, overlayRes, batteryRes] = await Promise.all([
       plugin.canScheduleExactAlarms(),
+      plugin.canDrawOverlays ? plugin.canDrawOverlays() : Promise.resolve({ allowed: false }),
       plugin.isIgnoringBatteryOptimizations(),
     ]);
     return {
       runtime: 'android-capacitor',
       exactAlarmSupported: true,
       exactAlarmGranted: exactRes.allowed,
+      overlayGranted: overlayRes.allowed,
       batteryOptimizationIgnored: batteryRes.ignoring,
     };
   } catch {
@@ -90,6 +120,7 @@ export async function getNativeAlarmStatus(): Promise<NativeAlarmStatus> {
       runtime: 'android-capacitor',
       exactAlarmSupported: true,
       exactAlarmGranted: 'unknown',
+      overlayGranted: 'unknown',
       batteryOptimizationIgnored: 'unknown',
     };
   }
@@ -99,6 +130,13 @@ export async function openAndroidExactAlarmSettings(): Promise<boolean> {
   const plugin = getPlugin();
   if (!plugin) return false;
   await plugin.openExactAlarmSettings();
+  return true;
+}
+
+export async function openAndroidOverlaySettings(): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin?.openOverlaySettings) return false;
+  await plugin.openOverlaySettings();
   return true;
 }
 
@@ -118,6 +156,14 @@ export async function syncNativeAndroidAlarms(profiles: BirthdayProfile[]): Prom
 
   for (const profile of profiles) {
     const triggers = computeReminderTriggersForProfile(profile);
+    const formattedDate = formatBirthdayDate(
+      profile.birthMonth,
+      profile.birthDay,
+      profile.birthYear
+    );
+    const safeRingtone = profile.ringtoneId ? `ringtones/${safeNativeFileName(profile.ringtoneId)}` : '';
+    const safePhoto = profile.hasLocalPhoto ? `photos/${safeNativeFileName(profile.id)}` : '';
+
     for (const trig of triggers) {
       const ms = trig.triggerDate.getTime();
       if (ms <= now) continue;
@@ -128,9 +174,14 @@ export async function syncNativeAndroidAlarms(profiles: BirthdayProfile[]): Prom
         personName: profile.fullName,
         relationship: profile.relationship,
         triggerAtMillis: ms,
-        ringtonePath: profile.ringtoneId ? `ringtones/${profile.ringtoneId}` : '',
+        ringtonePath: safeRingtone,
         ringtoneName: profile.ringtoneName,
         message: trig.label,
+        photoPath: safePhoto,
+        nickname: profile.nickname || '',
+        birthDate: formattedDate,
+        mobileNumber: profile.mobileNumber || '',
+        notes: profile.notes || '',
       });
       scheduledCount++;
     }
@@ -157,13 +208,24 @@ export async function syncRingtoneToNativeAndroid(
 ): Promise<string | null> {
   const plugin = getPlugin();
   if (!plugin) return null;
-  const buffer = await blob.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  let binary = '';
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  const base64Data = btoa(binary);
+  const base64Data = await blobToBase64(blob);
   const res = await plugin.saveRingtoneFile({ ringtoneId, fileName, base64Data });
   return res.nativePath;
+}
+
+export async function syncPhotoToNativeAndroid(
+  birthdayId: string,
+  blob: Blob
+): Promise<string | null> {
+  const plugin = getPlugin();
+  if (!plugin?.savePhotoFile) return null;
+  const base64Data = await blobToBase64(blob);
+  const res = await plugin.savePhotoFile({ birthdayId, base64Data });
+  return res.nativePath;
+}
+
+export async function deletePhotoFromNativeAndroid(birthdayId: string): Promise<void> {
+  const plugin = getPlugin();
+  if (!plugin?.deletePhotoFile) return;
+  await plugin.deletePhotoFile({ birthdayId });
 }

@@ -1,0 +1,198 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-apk:
+    name: Build Birthday Reminder APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install web dependencies & build
+        run: |
+          npm install
+          npm run build
+
+      - name: Install Capacitor & create Android project
+        run: |
+          npm install --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+      - name: Integrate Kotlin native exact-alarm & full-screen overlay plugin
+        run: |
+          node << 'EOF'
+          const fs = require("fs");
+          const path = require("path");
+
+          const pkgDir = "android/app/src/main/java/com/abdullahcheema/birthdayreminder";
+          fs.mkdirSync(pkgDir, { recursive: true });
+
+          // 1. Copy all Kotlin source files from android-native/
+          const srcDir = "android-native/java/com/abdullahcheema/birthdayreminder";
+          for (const file of fs.readdirSync(srcDir)) {
+            if (file.endsWith(".kt")) {
+              fs.copyFileSync(path.join(srcDir, file), path.join(pkgDir, file));
+            }
+          }
+
+          // 2. Enable Kotlin plugin in android/build.gradle
+          const rootGradlePath = "android/build.gradle";
+          let rootGradle = fs.readFileSync(rootGradlePath, "utf8");
+          if (!rootGradle.includes("kotlin-gradle-plugin")) {
+            rootGradle = rootGradle.replace(
+              "dependencies {",
+              'dependencies {\n        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21"'
+            );
+            fs.writeFileSync(rootGradlePath, rootGradle);
+          }
+
+          // 3. Apply kotlin-android plugin in android/app/build.gradle
+          const appGradlePath = "android/app/build.gradle";
+          let appGradle = fs.readFileSync(appGradlePath, "utf8");
+          if (!appGradle.includes("kotlin-android") && !appGradle.includes("org.jetbrains.kotlin.android")) {
+            appGradle = "apply plugin: 'kotlin-android'\n" + appGradle;
+          }
+          if (!appGradle.includes("kotlinOptions")) {
+            appGradle = appGradle.replace(
+              "android {",
+              "android {\n    kotlinOptions {\n        jvmTarget = '21'\n    }"
+            );
+          }
+          if (!appGradle.includes("kotlin-stdlib")) {
+            appGradle = appGradle.replace(
+              "dependencies {",
+              'dependencies {\n    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"'
+            );
+          }
+          fs.writeFileSync(appGradlePath, appGradle);
+
+          // 4. Merge permissions and components into android/app/src/main/AndroidManifest.xml
+          const manifestPath = "android/app/src/main/AndroidManifest.xml";
+          let manifest = fs.readFileSync(manifestPath, "utf8");
+          const perms = [
+            "android.permission.SCHEDULE_EXACT_ALARM",
+            "android.permission.USE_EXACT_ALARM",
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.WAKE_LOCK",
+            "android.permission.VIBRATE",
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+            "android.permission.USE_FULL_SCREEN_INTENT",
+            "android.permission.SYSTEM_ALERT_WINDOW",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+          ];
+          for (const p of perms) {
+            if (!manifest.includes(p)) {
+              manifest = manifest.replace(
+                "</manifest>",
+                `    <uses-permission android:name="${p}" />\n</manifest>`
+              );
+            }
+          }
+          if (!manifest.includes("com.abdullahcheema.birthdayreminder.AlarmActivity") && !manifest.includes('android:name=".AlarmActivity"')) {
+            const components = [
+              '        <activity',
+              '            android:name=".AlarmActivity"',
+              '            android:exported="false"',
+              '            android:excludeFromRecents="true"',
+              '            android:launchMode="singleTop"',
+              '            android:showWhenLocked="true"',
+              '            android:turnScreenOn="true"',
+              '            android:theme="@android:style/Theme.Material.NoActionBar" />',
+              '        <receiver',
+              '            android:name=".BirthdayAlarmReceiver"',
+              '            android:enabled="true"',
+              '            android:exported="false" />',
+              '        <receiver',
+              '            android:name=".BootCompletedReceiver"',
+              '            android:enabled="true"',
+              '            android:exported="true">',
+              '            <intent-filter>',
+              '                <action android:name="android.intent.action.BOOT_COMPLETED" />',
+              '                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />',
+              '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />',
+              '                <action android:name="android.intent.action.TIMEZONE_CHANGED" />',
+              '                <action android:name="android.intent.action.TIME_SET" />',
+              '                <action android:name="android.intent.action.DATE_CHANGED" />',
+              '            </intent-filter>',
+              '        </receiver>',
+              '        <service',
+              '            android:name=".AlarmRingtoneService"',
+              '            android:enabled="true"',
+              '            android:exported="false"',
+              '            android:foregroundServiceType="mediaPlayback" />',
+            ].join('\n');
+            manifest = manifest.replace("</application>", `${components}\n    </application>`);
+          }
+          fs.writeFileSync(manifestPath, manifest);
+
+          // 5. Register BirthdayAlarmPlugin inside MainActivity.java
+          const mainActPath = path.join(pkgDir, "MainActivity.java");
+          if (fs.existsSync(mainActPath)) {
+            let mainAct = fs.readFileSync(mainActPath, "utf8");
+            if (!mainAct.includes("BirthdayAlarmPlugin")) {
+              if (!mainAct.includes("import android.os.Bundle;")) {
+                mainAct = mainAct.replace(
+                  "import com.getcapacitor.BridgeActivity;",
+                  "import android.os.Bundle;\nimport com.getcapacitor.BridgeActivity;"
+                );
+              }
+              mainAct = mainAct.replace(
+                "public class MainActivity extends BridgeActivity {}",
+                "public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(Bundle savedInstanceState) {\n        registerPlugin(BirthdayAlarmPlugin.class);\n        super.onCreate(savedInstanceState);\n    }\n}"
+              );
+              fs.writeFileSync(mainActPath, mainAct);
+            }
+          }
+          EOF
+
+      - name: Sync Capacitor Android assets
+        run: npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Rename APK for direct download
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk BirthdayReminder.apk
+
+      - name: Publish direct APK download link (GitHub Release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Birthday Reminder Android APK
+          body: Direct Android APK download (no ZIP extraction needed). After installing, enable "Display over other apps", "Exact Alarms", and "Unrestricted Battery" in Settings.
+          files: BirthdayReminder.apk
+          prerelease: false
+
+      - name: Upload downloadable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BirthdayReminder-APK
+          path: BirthdayReminder.apk
+          retention-days: 30

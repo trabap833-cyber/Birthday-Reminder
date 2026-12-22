@@ -10,9 +10,6 @@ const updateSW = registerSW({
   onNeedRefresh() {
     void updateSW(true);
   },
-  onOfflineReady() {
-    console.info('Birthday Reminder is cached and ready for offline use.');
-  },
 });
 
 createRoot(document.getElementById('root')!).render(

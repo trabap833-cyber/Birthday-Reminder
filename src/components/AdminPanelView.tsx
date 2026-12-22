@@ -15,10 +15,12 @@ import {
   Music,
   Phone,
   RotateCcw,
+  Save,
   Search,
   ShieldCheck,
   Trash2,
   Upload,
+  User,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -30,6 +32,11 @@ import {
   saveAppBranding,
   type AppBranding,
 } from '../lib/brandingService';
+import {
+  DEFAULT_APP_ABOUT,
+  saveAppAbout,
+  type AppAbout,
+} from '../lib/aboutService';
 import { compressImageToDataUrl } from '../lib/imageThumbnail';
 
 interface AdminUserRow {
@@ -69,18 +76,35 @@ interface AdminPanelViewProps {
   currentUid: string;
   currentEmail: string;
   branding: AppBranding;
+  about: AppAbout;
+  initialSection?: AdminSectionTab;
 }
 
-type AdminSectionTab = 'activity' | 'users' | 'branding' | 'admins';
+export type AdminSectionTab = 'activity' | 'users' | 'branding' | 'about' | 'admins';
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   currentUid,
   currentEmail,
   branding,
+  about,
+  initialSection = 'activity',
 }) => {
-  const [section, setSection] = useState<AdminSectionTab>('activity');
+  const [section, setSection] = useState<AdminSectionTab>(initialSection);
   const [brandingStatus, setBrandingStatus] = useState<string | null>(null);
   const [brandingBusy, setBrandingBusy] = useState(false);
+
+  const [aboutDraft, setAboutDraft] = useState<Omit<AppAbout, 'updatedBy'>>({
+    creatorName: about.creatorName,
+    creatorRole: about.creatorRole,
+    bio: about.bio,
+    photoDataUrl: about.photoDataUrl,
+    email: about.email,
+    phone: about.phone,
+    websiteUrl: about.websiteUrl,
+    location: about.location,
+  });
+  const [aboutStatus, setAboutStatus] = useState<string | null>(null);
+  const [aboutBusy, setAboutBusy] = useState(false);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [birthdays, setBirthdays] = useState<AdminBirthdayAuditRow[]>([]);
   const [photoPreviews, setPhotoPreviews] = useState<Map<string, string>>(new Map());
@@ -181,6 +205,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   useEffect(() => {
     void loadDirectory();
   }, []);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
+
+  useEffect(() => {
+    setAboutDraft({
+      creatorName: about.creatorName,
+      creatorRole: about.creatorRole,
+      bio: about.bio,
+      photoDataUrl: about.photoDataUrl,
+      email: about.email,
+      phone: about.phone,
+      websiteUrl: about.websiteUrl,
+      location: about.location,
+    });
+  }, [about]);
 
   const userMap = useMemo(() => {
     const map = new Map<string, AdminUserRow>();
@@ -348,6 +389,94 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   };
 
+  const handleUploadAboutPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Please select a valid image file (PNG, JPG, or WEBP).');
+      return;
+    }
+    setAboutBusy(true);
+    setAboutStatus(null);
+    setErrorMsg(null);
+    try {
+      const compressed = await compressImageToDataUrl(file, {
+        maxDim: 480,
+        maxChars: 210000,
+        preferPng: false,
+      });
+      if (!compressed) {
+        setErrorMsg('Creator photo could not be compressed. Please choose a smaller image.');
+        return;
+      }
+      setAboutDraft((prev) => ({ ...prev, photoDataUrl: compressed }));
+      setAboutStatus('Photo ready — tap "Save About Page" to publish it for all users.');
+    } catch {
+      setErrorMsg('Unable to process the selected photo.');
+    } finally {
+      setAboutBusy(false);
+    }
+  };
+
+  const handleSaveAbout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setAboutStatus(null);
+
+    if (!aboutDraft.creatorName.trim()) {
+      setErrorMsg('Creator Name is required.');
+      return;
+    }
+    const trimmedWebsite = aboutDraft.websiteUrl.trim();
+    if (trimmedWebsite && !/^https?:\/\/.+$/i.test(trimmedWebsite)) {
+      setErrorMsg('Website URL must start with http:// or https://');
+      return;
+    }
+
+    setAboutBusy(true);
+    try {
+      await saveAppAbout(
+        {
+          ...aboutDraft,
+          creatorName: aboutDraft.creatorName.trim(),
+          websiteUrl: trimmedWebsite,
+        },
+        currentUid
+      );
+      setAboutStatus('About page saved and updated live for every user.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to save About page.');
+    } finally {
+      setAboutBusy(false);
+    }
+  };
+
+  const handleResetAbout = async () => {
+    setAboutBusy(true);
+    setAboutStatus(null);
+    setErrorMsg(null);
+    try {
+      const defaults: Omit<AppAbout, 'updatedBy'> = {
+        creatorName: DEFAULT_APP_ABOUT.creatorName,
+        creatorRole: DEFAULT_APP_ABOUT.creatorRole,
+        bio: DEFAULT_APP_ABOUT.bio,
+        photoDataUrl: '',
+        email: '',
+        phone: '',
+        websiteUrl: '',
+        location: '',
+      };
+      await saveAppAbout(defaults, currentUid);
+      setAboutDraft(defaults);
+      setAboutStatus('About page reset to default.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to reset About page.');
+    } finally {
+      setAboutBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       {/* Header Banner */}
@@ -412,6 +541,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
             { id: 'activity', label: `All User Birthdays (${birthdays.length})` },
             { id: 'users', label: `Accounts (${users.length})` },
             { id: 'branding', label: 'App Logo & Banner' },
+            { id: 'about', label: 'About Page' },
             { id: 'admins', label: 'Admin Roles' },
           ] as { id: AdminSectionTab; label: string }[]
         ).map((tab) => (
@@ -757,7 +887,219 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </section>
       )}
 
-      {/* Section 4: Manage Administrators */}
+      {/* Section 4: Edit Public About Page */}
+      {section === 'about' && (
+        <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <User className="w-5 h-5 text-violet-600 dark:text-violet-400" />
+              <div>
+                <h2 className="text-base font-bold">Edit Public About Page</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Everyone sees this creator profile in the About tab.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={aboutBusy}
+              onClick={() => void handleResetAbout()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold min-h-[40px] disabled:opacity-60"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Default
+            </button>
+          </div>
+
+          {aboutStatus && (
+            <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 p-4 text-xs font-medium text-emerald-800 dark:text-emerald-200">
+              {aboutStatus}
+            </div>
+          )}
+
+          <form onSubmit={handleSaveAbout} className="space-y-5">
+            {/* Creator Photo Picker */}
+            <div className="flex items-center gap-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-800 p-4">
+              {aboutDraft.photoDataUrl ? (
+                <img
+                  src={aboutDraft.photoDataUrl}
+                  alt={aboutDraft.creatorName || 'Creator'}
+                  referrerPolicy="no-referrer"
+                  className="w-20 h-20 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                />
+              ) : (
+                <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-violet-600 to-pink-500 text-white font-display font-bold text-2xl flex items-center justify-center shrink-0">
+                  {(aboutDraft.creatorName || 'AA').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <label className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-700 to-pink-600 hover:from-violet-800 hover:to-pink-700 text-white px-4 py-2 text-xs font-semibold cursor-pointer min-h-[40px]">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{aboutDraft.photoDataUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={aboutBusy}
+                      onChange={(e) => void handleUploadAboutPhoto(e)}
+                      className="hidden"
+                    />
+                  </label>
+                  {aboutDraft.photoDataUrl && (
+                    <button
+                      type="button"
+                      disabled={aboutBusy}
+                      onClick={() => setAboutDraft((prev) => ({ ...prev, photoDataUrl: '' }))}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 min-h-[40px]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Shown publicly on the About tab for all users.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Creator Name (Intro Animation &amp; Footer) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={aboutDraft.creatorName}
+                  onChange={(e) =>
+                    setAboutDraft((prev) => ({ ...prev, creatorName: e.target.value }))
+                  }
+                  placeholder="e.g. Ali Akbar"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm min-h-[44px]"
+                />
+                <p className="mt-1.5 text-[11px] text-violet-700 dark:text-violet-300">
+                  Shown on 5s intro &amp; footer: <strong>Developed by {aboutDraft.creatorName.trim() || 'Ali Akbar'}</strong>
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Role / Title
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={aboutDraft.creatorRole}
+                  onChange={(e) =>
+                    setAboutDraft((prev) => ({ ...prev, creatorRole: e.target.value }))
+                  }
+                  placeholder="e.g. Creator & Developer"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Public Email
+                </label>
+                <input
+                  type="email"
+                  maxLength={160}
+                  value={aboutDraft.email}
+                  onChange={(e) =>
+                    setAboutDraft((prev) => ({ ...prev, email: e.target.value }))
+                  }
+                  placeholder="Optional contact email"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Phone / WhatsApp
+                </label>
+                <input
+                  type="tel"
+                  maxLength={40}
+                  value={aboutDraft.phone}
+                  onChange={(e) =>
+                    setAboutDraft((prev) => ({ ...prev, phone: e.target.value }))
+                  }
+                  placeholder="+92 300 1234567"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Location
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={aboutDraft.location}
+                  onChange={(e) =>
+                    setAboutDraft((prev) => ({ ...prev, location: e.target.value }))
+                  }
+                  placeholder="e.g. Lahore, Pakistan"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm min-h-[44px]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Website / Social Link
+                </label>
+                <input
+                  type="url"
+                  maxLength={250}
+                  value={aboutDraft.websiteUrl}
+                  onChange={(e) =>
+                    setAboutDraft((prev) => ({ ...prev, websiteUrl: e.target.value }))
+                  }
+                  placeholder="https://..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm min-h-[44px]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                Bio / About Description
+              </label>
+              <textarea
+                rows={4}
+                maxLength={2000}
+                value={aboutDraft.bio}
+                onChange={(e) =>
+                  setAboutDraft((prev) => ({ ...prev, bio: e.target.value }))
+                }
+                placeholder="Write about yourself and this app..."
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+              />
+              <p className="mt-1 text-[11px] text-slate-400 text-right font-mono-num">
+                {aboutDraft.bio.length} / 2000
+              </p>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={aboutBusy}
+                className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-700 via-purple-700 to-pink-600 hover:from-violet-800 hover:to-pink-700 text-white px-6 py-2.5 text-sm font-semibold shadow-sm disabled:opacity-60 min-h-[44px]"
+              >
+                <Save className="w-4 h-4" />
+                {aboutBusy ? 'Saving...' : 'Save About Page'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
+      {/* Section 5: Manage Administrators */}
       {section === 'admins' && (
         <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
           <h2 className="text-base font-bold flex items-center gap-2">

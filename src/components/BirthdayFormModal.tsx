@@ -25,7 +25,11 @@ import {
   savePersonRingtone,
 } from '../lib/indexedDbMedia';
 import { ringtonePlayer } from '../lib/ringtonePlayer';
-import { syncRingtoneToNativeAndroid } from '../lib/androidBridge';
+import {
+  deletePhotoFromNativeAndroid,
+  syncPhotoToNativeAndroid,
+  syncRingtoneToNativeAndroid,
+} from '../lib/androidBridge';
 import { createCompressedPhotoThumbnail } from '../lib/imageThumbnail';
 import {
   deletePhotoPreviewFromCloud,
@@ -221,6 +225,7 @@ export const BirthdayFormModal: React.FC<BirthdayFormModalProps> = ({
       if (photoRemoved) {
         await deletePersonPhoto(recordId);
         void deletePhotoPreviewFromCloud(recordId, ownerId);
+        void deletePhotoFromNativeAndroid(recordId);
         hasLocalPhoto = false;
       } else if (stagedPhotoFile) {
         await savePersonPhoto({
@@ -231,6 +236,7 @@ export const BirthdayFormModal: React.FC<BirthdayFormModalProps> = ({
           blob: stagedPhotoFile,
           updatedAt: Date.now(),
         });
+        void syncPhotoToNativeAndroid(recordId, stagedPhotoFile);
         const thumbUrl = await createCompressedPhotoThumbnail(stagedPhotoFile);
         if (thumbUrl) {
           await savePhotoPreviewToCloud(recordId, ownerId, thumbUrl).catch(() => {});
