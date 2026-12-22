@@ -42,7 +42,8 @@ jobs:
             "appName": "Birthday Reminder",
             "webDir": "dist",
             "server": {
-              "androidScheme": "https"
+              "androidScheme": "https",
+              "hostname": "birthday-reminder-by-ali-akbar.vercel.app"
             },
             "android": {
               "allowMixedContent": false,
@@ -202,13 +203,22 @@ jobs:
       - name: Apply custom Birthday Reminder Android app icon
         run: |
           if [ -f "public/pwa-512x512.png" ]; then
-            python3 - << 'PYEOF'
-          import os, subprocess, sys
-          try:
-              from PIL import Image, ImageDraw
-          except ImportError:
-              subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "--break-system-packages", "pillow"])
-              from PIL import Image, ImageDraw
+            PY_BIN="python3"
+            if ! python3 -c "from PIL import Image, ImageDraw" >/dev/null 2>&1; then
+              if python3 -m venv /tmp/iconvenv >/dev/null 2>&1 && /tmp/iconvenv/bin/pip install --quiet pillow; then
+                PY_BIN="/tmp/iconvenv/bin/python"
+              elif python3 -m pip install --quiet --user --break-system-packages pillow >/dev/null 2>&1; then
+                PY_BIN="python3"
+              elif python3 -m pip install --quiet --break-system-packages pillow >/dev/null 2>&1; then
+                PY_BIN="python3"
+              elif command -v apt-get >/dev/null 2>&1; then
+                sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil
+              fi
+            fi
+
+            "$PY_BIN" - << 'PYEOF'
+          import os
+          from PIL import Image, ImageDraw
 
           src = Image.open("public/pwa-512x512.png").convert("RGBA")
           res_dir = "android/app/src/main/res"
@@ -252,6 +262,7 @@ jobs:
                   f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#4C1D95</color>\n</resources>\n')
           print("Applied Birthday Reminder Android app icons successfully.")
           PYEOF
+            rm -rf /tmp/iconvenv
           fi
 
       - name: Sync Capacitor Android assets

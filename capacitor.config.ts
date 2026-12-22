@@ -4,6 +4,7 @@ const config = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
+    hostname: 'birthday-reminder-by-ali-akbar.vercel.app',
   },
   android: {
     allowMixedContent: false,

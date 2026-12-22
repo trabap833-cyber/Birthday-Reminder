@@ -28,6 +28,7 @@ import {
   sendVerificationEmailForUser,
   setPendingVerificationNotice,
 } from '../lib/authVerification';
+import { isNativeAndroidRuntime } from '../lib/androidBridge';
 
 interface AuthScreenProps {
   logoSrc?: string;
@@ -241,7 +242,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       const inIframe = typeof window !== 'undefined' && window.self !== window.top;
-      if (
+      const isNativeApk = isNativeAndroidRuntime();
+      if (isNativeApk) {
+        setErrorMsg(
+          'Google Sign-In popup is restricted inside the Android app WebView. Please sign in with Email & Password above (if your Gmail only used Google before, tap "Forgot Password?" to set a password).'
+        );
+      } else if (
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
