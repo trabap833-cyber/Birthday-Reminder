@@ -30,12 +30,27 @@ jobs:
 
       - name: Install web dependencies & build
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Install Capacitor & create Android project
         run: |
-          npm install --no-save @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+          npm install --no-save --legacy-peer-deps @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7
+          cat << 'JSONEOF' > capacitor.config.json
+          {
+            "appId": "com.abdullahcheema.birthdayreminder",
+            "appName": "Birthday Reminder",
+            "webDir": "dist",
+            "server": {
+              "androidScheme": "https"
+            },
+            "android": {
+              "allowMixedContent": false,
+              "backgroundColor": "#0f0a1e"
+            }
+          }
+          JSONEOF
+          rm -f capacitor.config.ts
           if [ ! -d "android" ]; then
             npx cap add android
           fi
@@ -68,11 +83,23 @@ jobs:
             fs.writeFileSync(rootGradlePath, rootGradle);
           }
 
-          // 3. Apply kotlin-android plugin in android/app/build.gradle
+          // 3. Apply kotlin-android plugin in android/app/build.gradle (MUST come after com.android.application)
           const appGradlePath = "android/app/build.gradle";
           let appGradle = fs.readFileSync(appGradlePath, "utf8");
           if (!appGradle.includes("kotlin-android") && !appGradle.includes("org.jetbrains.kotlin.android")) {
-            appGradle = "apply plugin: 'kotlin-android'\n" + appGradle;
+            if (/apply\s+plugin:\s*['"]com\.android\.application['"]/.test(appGradle)) {
+              appGradle = appGradle.replace(
+                /apply\s+plugin:\s*['"]com\.android\.application['"]/,
+                (match) => `${match}\napply plugin: 'kotlin-android'`
+              );
+            } else if (/id\s*\(?\s*['"]com\.android\.application['"]\s*\)?/.test(appGradle)) {
+              appGradle = appGradle.replace(
+                /id\s*\(?\s*['"]com\.android\.application['"]\s*\)?/,
+                (match) => `${match}\n    id 'kotlin-android'`
+              );
+            } else {
+              throw new Error("Could not find com.android.application plugin in android/app/build.gradle");
+            }
           }
           if (!appGradle.includes("kotlinOptions")) {
             appGradle = appGradle.replace(
@@ -161,9 +188,12 @@ jobs:
                 );
               }
               mainAct = mainAct.replace(
-                "public class MainActivity extends BridgeActivity {}",
+                /public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{\s*\}/,
                 "public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(Bundle savedInstanceState) {\n        registerPlugin(BirthdayAlarmPlugin.class);\n        super.onCreate(savedInstanceState);\n    }\n}"
               );
+              if (!mainAct.includes("BirthdayAlarmPlugin")) {
+                throw new Error("Could not register BirthdayAlarmPlugin in MainActivity.java");
+              }
               fs.writeFileSync(mainActPath, mainAct);
             }
           }
@@ -179,7 +209,12 @@ jobs:
           ./gradlew assembleDebug
 
       - name: Rename APK for direct download
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk BirthdayReminder.apk
+        run: |
+          if [ ! -f "android/app/build/outputs/apk/debug/app-debug.apk" ]; then
+            echo "ERROR: Debug APK not found at android/app/build/outputs/apk/debug/app-debug.apk"
+            exit 1
+          fi
+          cp android/app/build/outputs/apk/debug/app-debug.apk BirthdayReminder.apk
 
       - name: Publish direct APK download link (GitHub Release)
         uses: softprops/action-gh-release@v2
