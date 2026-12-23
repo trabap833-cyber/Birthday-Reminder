@@ -114,6 +114,12 @@ jobs:
               'dependencies {\n    implementation "org.jetbrains.kotlin:kotlin-stdlib:2.0.21"'
             );
           }
+          const runNum = Number.parseInt(process.env.GITHUB_RUN_NUMBER || "1", 10);
+          if (Number.isFinite(runNum) && runNum > 0) {
+            appGradle = appGradle
+              .replace(/versionCode\s+\d+/, `versionCode ${runNum}`)
+              .replace(/versionName\s+["'][^"']+["']/, `versionName "1.${runNum}.0"`);
+          }
           fs.writeFileSync(appGradlePath, appGradle);
 
           // 4. Merge permissions and components into android/app/src/main/AndroidManifest.xml
@@ -257,16 +263,40 @@ jobs:
               fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
 
           bg_xml = os.path.join(res_dir, "values", "ic_launcher_background.xml")
-          if os.path.exists(bg_xml):
-              with open(bg_xml, "w", encoding="utf-8") as f:
-                  f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#4C1D95</color>\n</resources>\n')
+          with open(bg_xml, "w", encoding="utf-8") as f:
+              f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#4C1D95</color>\n</resources>\n')
+
+          # Remove Capacitor default vector launcher icon so Android 8+ uses our PNG foreground
+          for rel in [
+              "drawable-v24/ic_launcher_foreground.xml",
+              "drawable-anydpi-v24/ic_launcher_foreground.xml",
+              "drawable/ic_launcher_background.xml",
+          ]:
+              p = os.path.join(res_dir, rel)
+              if os.path.exists(p):
+                  os.remove(p)
+
+          anydpi_dir = os.path.join(res_dir, "mipmap-anydpi-v26")
+          os.makedirs(anydpi_dir, exist_ok=True)
+          adaptive_xml = (
+              '<?xml version="1.0" encoding="utf-8"?>\n'
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n'
+              '    <background android:drawable="@color/ic_launcher_background" />\n'
+              '    <foreground android:drawable="@mipmap/ic_launcher_foreground" />\n'
+              '</adaptive-icon>\n'
+          )
+          for name in ["ic_launcher.xml", "ic_launcher_round.xml"]:
+              with open(os.path.join(anydpi_dir, name), "w", encoding="utf-8") as f:
+                  f.write(adaptive_xml)
           print("Applied Birthday Reminder Android app icons successfully.")
           PYEOF
             rm -rf /tmp/iconvenv
           fi
 
       - name: Sync Capacitor Android assets
-        run: npx cap sync android
+        run: |
+          rm -rf dist/assets/aistudio
+          npx cap sync android
 
       - name: Build Debug APK
         working-directory: android

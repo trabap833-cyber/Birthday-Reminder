@@ -13,12 +13,8 @@ import {
 } from 'firebase/auth';
 import {
   ArrowRight,
-  BellRing,
-  Calendar,
-  HardDrive,
   Lock,
   Mail,
-  Music,
   ShieldCheck,
   User,
 } from 'lucide-react';
@@ -113,11 +109,11 @@ export function mapFirebaseAuthError(err: unknown): string {
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   logoSrc,
-  heroBannerSrc,
   developerName,
   theme,
   onToggleTheme,
 }) => {
+  const isNativeApk = isNativeAndroidRuntime();
   const [mode, setMode] = useState<AuthMode>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState(() => {
@@ -232,6 +228,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setErrorMsg(null);
     setInfoMsg(null);
     setOpenInBrowserHint(false);
+    if (isNativeApk) {
+      setErrorMsg(
+        'Please sign in with Email & Password in the Android app. If your Gmail only used Google before, tap "Forgot Password?" to set a password.'
+      );
+      return;
+    }
     requestNotificationsOnAction();
     setLoading(true);
     try {
@@ -242,12 +244,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       const inIframe = typeof window !== 'undefined' && window.self !== window.top;
-      const isNativeApk = isNativeAndroidRuntime();
-      if (isNativeApk) {
-        setErrorMsg(
-          'Google Sign-In popup is restricted inside the Android app WebView. Please sign in with Email & Password above (if your Gmail only used Google before, tap "Forgot Password?" to set a password).'
-        );
-      } else if (
+      if (
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment'
       ) {
@@ -297,81 +294,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </button>
       </header>
 
-      {/* Main 2-column responsive layout */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-        {/* Showcase Column */}
-        <section className="lg:col-span-7 flex flex-col justify-between rounded-3xl overflow-hidden bg-gradient-to-br from-violet-950 via-purple-900 to-fuchsia-900 text-white border border-purple-800/50">
-          <div className="relative h-56 sm:h-72 overflow-hidden">
-            <img
-              src={heroBannerSrc || '/src/assets/images/birthday_hero_banner_1797151724300.jpg'}
-              alt="Celebration banner"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-violet-950 via-violet-950/40 to-transparent" />
-            <div className="absolute bottom-4 left-6 right-6">
-              <p className="text-xs font-medium text-pink-200">
-                Private · Online Cloud Sync · Smart Alarms
-              </p>
-              <h1 className="mt-1 font-display text-2xl sm:text-4xl font-bold leading-tight text-balance">
-                Never miss a moment that matters.
-              </h1>
-            </div>
-          </div>
-
-          <div className="p-6 sm:p-8 grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                <Music className="w-5 h-5 text-pink-200" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold">Per-Person Ringtones</h2>
-                <p className="mt-1 text-xs text-purple-100/80 leading-relaxed">
-                  Assign a dedicated MP3, WAV, or M4A audio file to every person with instant preview.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                <BellRing className="w-5 h-5 text-violet-200" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold">Smart Schedules & Alarms</h2>
-                <p className="mt-1 text-xs text-purple-100/80 leading-relaxed">
-                  Remind on birthday, 1, 3, or 7 days before, or custom times, with leap-year accuracy.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                <HardDrive className="w-5 h-5 text-pink-200" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold">Live Online Sync</h2>
-                <p className="mt-1 text-xs text-purple-100/80 leading-relaxed">
-                  Requires an active internet connection. Reminders fire automatically whenever you reconnect.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                <Calendar className="w-5 h-5 text-violet-200" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold">Full ZIP Backup & Restore</h2>
-                <p className="mt-1 text-xs text-purple-100/80 leading-relaxed">
-                  Export and restore every birthday record, photo, and ringtone in a single ZIP archive.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Authentication Card Column */}
-        <section className="lg:col-span-5 flex flex-col justify-center rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm">
+      {/* Simple Centered Login Layout */}
+      <main className="flex-1 w-full max-w-md mx-auto px-4 sm:px-6 py-6 sm:py-10 flex flex-col justify-center">
+        {/* Authentication Card */}
+        <section className="w-full flex flex-col justify-center rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm">
           <div className="flex items-center gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 mb-6">
             <button
               type="button"
@@ -551,43 +477,51 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             )}
           </form>
 
-          <div className="relative my-5">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-slate-200 dark:border-slate-800" />
+          {isNativeApk ? (
+            <div className="mt-4 rounded-xl bg-violet-50 dark:bg-violet-950/40 border border-violet-200/80 dark:border-violet-800/60 p-3 text-xs text-violet-800 dark:text-violet-200 leading-relaxed">
+              Sign in with your <strong>Email & Password</strong> above. If you previously used Google on the website, tap <strong>Forgot Password?</strong> once to set a password for this email.
             </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="bg-white dark:bg-slate-900 px-3 text-slate-400">
-                or continue with
-              </span>
-            </div>
-          </div>
+          ) : (
+            <>
+              <div className="relative my-5">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-slate-200 dark:border-slate-800" />
+                </div>
+                <div className="relative flex justify-center text-xs">
+                  <span className="bg-white dark:bg-slate-900 px-3 text-slate-400">
+                    or continue with
+                  </span>
+                </div>
+              </div>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={handleGoogleSignIn}
-            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/70 text-slate-800 dark:text-slate-100 font-medium text-sm py-2.5 px-4 flex items-center justify-center gap-2.5 transition-colors min-h-[46px]"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="#4285F4"
-                d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-              />
-            </svg>
-            Continue with Google
-          </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleGoogleSignIn}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/70 text-slate-800 dark:text-slate-100 font-medium text-sm py-2.5 px-4 flex items-center justify-center gap-2.5 transition-colors min-h-[46px]"
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                  />
+                </svg>
+                Continue with Google
+              </button>
+            </>
+          )}
 
           <div className="mt-4 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
