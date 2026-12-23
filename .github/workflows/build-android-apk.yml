@@ -137,6 +137,7 @@ jobs:
             "android.permission.USE_FULL_SCREEN_INTENT",
             "android.permission.SYSTEM_ALERT_WINDOW",
             "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+            "android.permission.ACCESS_NETWORK_STATE",
           ];
           for (const p of perms) {
             if (!manifest.includes(p)) {

@@ -106,7 +106,7 @@ service cloud.firestore {
         && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100
         && data.nickname is string && data.nickname.size() <= 60
         && data.dateOfBirth is string && data.dateOfBirth.size() <= 10
-        && data.dateOfBirth.matches('^(\\d{4}|--)-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$')
+        && data.dateOfBirth.matches('^(\\d{4}-|--)(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$')
         && data.birthMonth is int && data.birthMonth >= 1 && data.birthMonth <= 12
         && data.birthDay is int && data.birthDay >= 1 && data.birthDay <= 31
         && data.birthYear is int && (data.birthYear == 0 || (data.birthYear >= 1900 && data.birthYear <= 2100))

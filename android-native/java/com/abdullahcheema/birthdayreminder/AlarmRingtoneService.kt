@@ -81,7 +81,23 @@ class AlarmRingtoneService : Service() {
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
             .build()
 
-        startForeground(FOREGROUND_NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    FOREGROUND_NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(FOREGROUND_NOTIFICATION_ID, notification)
+            }
+        } catch (_: Exception) {
+            try {
+                startForeground(FOREGROUND_NOTIFICATION_ID, notification)
+            } catch (_: Exception) {
+                // Keep service from crashing if OS temporarily disallows foreground promotion
+            }
+        }
     }
 
     private fun startAudioAndVibration(relativeRingtonePath: String) {

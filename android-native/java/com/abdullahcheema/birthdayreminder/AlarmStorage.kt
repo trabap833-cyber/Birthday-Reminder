@@ -33,6 +33,9 @@ data class ScheduledAlarmRecord(
 object AlarmStorage {
     private const val PREFS_NAME = "birthday_reminder_exact_alarms"
     private const val KEY_ALARMS = "alarms_json"
+    private const val KEY_FIRED_LOG = "fired_alarms_json"
+    private const val FIRED_RETENTION_MS = 14L * 24L * 60L * 60L * 1000L
+    const val DEFAULT_MISSED_WINDOW_MS = 24L * 60L * 60L * 1000L
 
     private fun isLeapYear(year: Int): Boolean {
         return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
@@ -92,6 +95,93 @@ object AlarmStorage {
         return null
     }
 
+    private fun firedKey(alarmId: Int, triggerAtMillis: Long): String {
+        return "${alarmId}:${triggerAtMillis}"
+    }
+
+    fun markAlarmFired(context: Context, alarmId: Int, triggerAtMillis: Long) {
+        if (triggerAtMillis <= 0L) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val raw = prefs.getString(KEY_FIRED_LOG, "{}") ?: "{}"
+        val obj = try {
+            JSONObject(raw)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+
+        // Prune entries older than 14 days so SharedPreferences stays small
+        val staleKeys = mutableListOf<String>()
+        val iter = obj.keys()
+        while (iter.hasNext()) {
+            val k = iter.next()
+            val ts = obj.optLong(k, 0L)
+            if (ts <= 0L || now - ts > FIRED_RETENTION_MS) {
+                staleKeys.add(k)
+            }
+        }
+        for (k in staleKeys) {
+            obj.remove(k)
+        }
+
+        obj.put(firedKey(alarmId, triggerAtMillis), now)
+        prefs.edit().putString(KEY_FIRED_LOG, obj.toString()).apply()
+    }
+
+    fun wasAlarmFired(context: Context, alarmId: Int, triggerAtMillis: Long): Boolean {
+        if (triggerAtMillis <= 0L) return false
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_FIRED_LOG, "{}") ?: "{}"
+        return try {
+            val obj = JSONObject(raw)
+            obj.has(firedKey(alarmId, triggerAtMillis))
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Checks saved alarms for any missed trigger within the past window (default 24h)
+     * that did not fire yet, posts a high-priority missed-alarm notification,
+     * marks it fired to avoid duplicates, and rolls recurring alarms to next year.
+     */
+    fun checkAndNotifyMissedAlarms(
+        context: Context,
+        maxPastWindowMs: Long = DEFAULT_MISSED_WINDOW_MS
+    ): Int {
+        val now = System.currentTimeMillis()
+        val savedAlarms = getAllAlarms(context)
+        var notifiedCount = 0
+
+        for (alarm in savedAlarms) {
+            if (alarm.triggerAtMillis > now) continue
+
+            val elapsed = now - alarm.triggerAtMillis
+            if (elapsed in 0..maxPastWindowMs && !wasAlarmFired(context, alarm.alarmId, alarm.triggerAtMillis)) {
+                BirthdayAlarmReceiver.postMissedAlarmNotification(context, alarm)
+                markAlarmFired(context, alarm.alarmId, alarm.triggerAtMillis)
+                notifiedCount++
+            }
+
+            val nextYearMillis = computeNextYearTrigger(
+                birthMonth = alarm.birthMonth,
+                birthDay = alarm.birthDay,
+                reminderHour = alarm.reminderHour,
+                reminderMinute = alarm.reminderMinute,
+                scheduleType = alarm.scheduleType,
+                fromMillis = now
+            )
+            if (nextYearMillis != null) {
+                val rolled = alarm.copy(triggerAtMillis = nextYearMillis)
+                saveAlarm(context, rolled)
+                scheduleWithAlarmManager(context, rolled)
+            } else {
+                removeAlarm(context, alarm.alarmId)
+            }
+        }
+        return notifiedCount
+    }
+
     fun saveAlarm(context: Context, record: ScheduledAlarmRecord) {
         val list = getAllAlarms(context).filterNot { it.alarmId == record.alarmId }.toMutableList()
         list.add(record)
@@ -106,7 +196,11 @@ object AlarmStorage {
     fun getAllAlarms(context: Context): List<ScheduledAlarmRecord> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(KEY_ALARMS, "[]") ?: "[]"
-        val arr = JSONArray(raw)
+        val arr = try {
+            JSONArray(raw)
+        } catch (_: Exception) {
+            return emptyList()
+        }
         val out = mutableListOf<ScheduledAlarmRecord>()
         for (i in 0 until arr.length()) {
             val obj = arr.getJSONObject(i)
@@ -176,6 +270,7 @@ object AlarmStorage {
             putExtra("birthdayId", record.birthdayId)
             putExtra("personName", record.personName)
             putExtra("relationship", record.relationship)
+            putExtra("triggerAtMillis", record.triggerAtMillis)
             putExtra("ringtonePath", record.ringtonePath)
             putExtra("ringtoneName", record.ringtoneName)
             putExtra("message", record.message)
@@ -198,8 +293,8 @@ object AlarmStorage {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-            // Fallback to setAndAllowWhileIdle when SCHEDULE_EXACT_ALARM is not granted yet
+        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        if (!canExact) {
             alarmManager.setAndAllowWhileIdle(
                 AlarmManager.RTC_WAKEUP,
                 record.triggerAtMillis,
@@ -208,12 +303,37 @@ object AlarmStorage {
             return false
         }
 
-        alarmManager.setExactAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP,
-            record.triggerAtMillis,
-            pendingIntent
+        // Prefer setAlarmClock so Samsung One UI and Android Doze never delay offline alarms
+        val showIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            ?: Intent(context, AlarmActivity::class.java)
+        val showPendingIntent = PendingIntent.getActivity(
+            context,
+            record.alarmId + 300000,
+            showIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return true
+
+        return try {
+            val clockInfo = AlarmManager.AlarmClockInfo(record.triggerAtMillis, showPendingIntent)
+            alarmManager.setAlarmClock(clockInfo, pendingIntent)
+            true
+        } catch (_: Exception) {
+            try {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    record.triggerAtMillis,
+                    pendingIntent
+                )
+                true
+            } catch (_: Exception) {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    record.triggerAtMillis,
+                    pendingIntent
+                )
+                false
+            }
+        }
     }
 
     fun cancelWithAlarmManager(context: Context, alarmId: Int) {

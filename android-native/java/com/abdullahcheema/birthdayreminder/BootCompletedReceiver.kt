@@ -23,23 +23,8 @@ class BootCompletedReceiver : BroadcastReceiver() {
         for (alarm in savedAlarms) {
             if (alarm.triggerAtMillis > now) {
                 AlarmStorage.scheduleWithAlarmManager(context, alarm)
-            } else {
-                val nextYearMillis = AlarmStorage.computeNextYearTrigger(
-                    birthMonth = alarm.birthMonth,
-                    birthDay = alarm.birthDay,
-                    reminderHour = alarm.reminderHour,
-                    reminderMinute = alarm.reminderMinute,
-                    scheduleType = alarm.scheduleType,
-                    fromMillis = now
-                )
-                if (nextYearMillis != null) {
-                    val rolled = alarm.copy(triggerAtMillis = nextYearMillis)
-                    AlarmStorage.saveAlarm(context, rolled)
-                    AlarmStorage.scheduleWithAlarmManager(context, rolled)
-                } else {
-                    AlarmStorage.removeAlarm(context, alarm.alarmId)
-                }
             }
         }
+        AlarmStorage.checkAndNotifyMissedAlarms(context)
     }
 }

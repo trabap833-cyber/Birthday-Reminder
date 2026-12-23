@@ -27,6 +27,13 @@ interface CapacitorAlarmPlugin {
     reminderMinute: number;
   }) => Promise<{ scheduled: boolean }>;
   cancelBirthdayAlarm: (payload: { alarmId: number }) => Promise<{ cancelled: boolean }>;
+  checkMissedAlarms?: () => Promise<{ notifiedCount: number }>;
+  showNotification?: (payload: {
+    notificationId?: number;
+    title: string;
+    body: string;
+    photoPath?: string;
+  }) => Promise<{ shown: boolean }>;
   hasNotificationPermission?: () => Promise<{ allowed: boolean }>;
   requestNotificationPermission?: () => Promise<{ allowed: boolean }>;
   openNotificationSettings?: () => Promise<void>;
@@ -230,9 +237,48 @@ function nextAnnualTriggerMillis(
   return null;
 }
 
+export async function checkNativeMissedAlarms(): Promise<number> {
+  const plugin = getPlugin();
+  if (!plugin?.checkMissedAlarms) return 0;
+  try {
+    const res = await plugin.checkMissedAlarms();
+    return Number(res?.notifiedCount) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function showNativeAndroidNotification(
+  title: string,
+  body: string,
+  photoPath = '',
+  notificationId?: number
+): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin?.showNotification) return false;
+  try {
+    const res = await plugin.showNotification({
+      title,
+      body,
+      photoPath,
+      ...(typeof notificationId === 'number' ? { notificationId } : {}),
+    });
+    return Boolean(res?.shown);
+  } catch {
+    return false;
+  }
+}
+
+export function getNativePhotoPathForBirthday(birthdayId: string, hasLocalPhoto: boolean): string {
+  return hasLocalPhoto ? `photos/${safeNativeFileName(birthdayId)}` : '';
+}
+
 export async function syncNativeAndroidAlarms(profiles: BirthdayProfile[]): Promise<number> {
   const plugin = getPlugin();
   if (!plugin) return 0;
+
+  // Check for any unfired past-due alarms FIRST before overwriting their IDs with next year's schedule
+  await checkNativeMissedAlarms();
 
   const now = Date.now();
   let scheduledCount = 0;

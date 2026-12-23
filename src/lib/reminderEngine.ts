@@ -1,21 +1,26 @@
 import type { ActiveReminderAlert, BirthdayProfile } from '../types/birthday';
 import { computeReminderTriggersForProfile } from './birthdayMath';
 import {
+  getNativePhotoPathForBirthday,
+  isNativeAndroidRuntime,
+  showNativeAndroidNotification,
+} from './androidBridge';
+import {
   hasNotificationFired,
   markNotificationFired,
 } from './indexedDbMedia';
 
 /**
- * Evaluates due birthday reminders for open, ONLINE sessions and prevents duplicate triggers.
- * Window: triggers reminders whose scheduled time occurred within the past 24 hours up to now,
- * so when the user comes back online after being offline, missed reminders fire immediately.
+ * Evaluates due/missed birthday reminders and prevents duplicate triggers.
+ * Window: catches reminders whose scheduled time occurred within the past 24 hours up to now,
+ * so missed alarms trigger immediately with a notification when returning online or reopening the app.
  */
 export async function checkDueReminders(
   profiles: BirthdayProfile[],
   onTriggerAlert: (alert: ActiveReminderAlert) => void
 ): Promise<void> {
-  // Online-only policy: do not trigger reminders while offline
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  // Web/PWA requires online session; native Android alarms & notifications work offline too
+  if (!isNativeAndroidRuntime() && typeof navigator !== 'undefined' && !navigator.onLine) {
     return;
   }
 
@@ -34,18 +39,34 @@ export async function checkDueReminders(
 
         await markNotificationFired(trigger.dedupKey);
 
-        // Fire browser / PWA notification if permitted
+        const photoPath = getNativePhotoPathForBirthday(profile.id, profile.hasLocalPhoto);
+        const isLate = diff >= 2 * 60 * 1000;
+        const scheduledTimeLabel = trigger.triggerDate.toLocaleTimeString([], {
+          hour: 'numeric',
+          minute: '2-digit',
+        });
+        const notifTitle = isLate
+          ? `Missed Birthday Alarm: ${profile.fullName}`
+          : `Birthday Reminder: ${profile.fullName}`;
+        const notifBody = isLate
+          ? `Was scheduled for ${scheduledTimeLabel} · ${trigger.label} (${profile.relationship})`
+          : `${trigger.label} (${profile.relationship})`;
+
+        // Fire native Android notification (APK) or browser/PWA notification
         await showBrowserNotification(
-          `Birthday Reminder: ${profile.fullName}`,
-          `${trigger.label} (${profile.relationship})`,
-          `bday-${profile.id}-${trigger.dedupKey}`
+          notifTitle,
+          notifBody,
+          `bday-${profile.id}-${trigger.dedupKey}`,
+          photoPath
         );
 
         onTriggerAlert({
           dedupKey: trigger.dedupKey,
           birthday: profile,
           scheduleType: trigger.scheduleType,
-          triggerLabel: trigger.label,
+          triggerLabel: isLate
+            ? `${trigger.label} (Missed ${scheduledTimeLabel})`
+            : trigger.label,
           triggeredAt: now,
         });
         return; // Handle one active ringing alert at a time cleanly
@@ -57,8 +78,17 @@ export async function checkDueReminders(
 export async function showBrowserNotification(
   title: string,
   bodyText: string,
-  tag = `bday-alert-${Date.now()}`
+  tag = `bday-alert-${Date.now()}`,
+  photoPath = ''
 ): Promise<{ shown: boolean; reason?: string }> {
+  // Inside Android APK WebView, browser Notification API is unsupported; use native Android NotificationManager
+  if (isNativeAndroidRuntime()) {
+    const shown = await showNativeAndroidNotification(title, bodyText, photoPath);
+    if (shown) {
+      return { shown: true };
+    }
+  }
+
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return { shown: false, reason: 'Notifications are not supported in this browser.' };
   }

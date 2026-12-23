@@ -15,10 +15,136 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.io.File
 
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
 class BirthdayAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val CHANNEL_ID = "birthday_alarm_channel_high"
+        const val MISSED_CHANNEL_ID = "birthday_missed_alerts_channel"
+
+        fun ensureNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val alarmChannel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Birthday Exact Alarms",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Full-screen exact alarms with per-person photos and custom ringtones"
+                    enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(alarmChannel)
+
+                val missedChannel = NotificationChannel(
+                    MISSED_CHANNEL_ID,
+                    "Missed & Synced Birthday Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Notifications shown when a scheduled birthday alarm was missed while offline or powered off"
+                    enableVibration(true)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(missedChannel)
+            }
+        }
+
+        fun loadScaledPhoto(context: Context, relativePath: String, maxSize: Int): Bitmap? {
+            if (relativePath.isEmpty()) return null
+            return try {
+                val file = File(context.filesDir, relativePath)
+                if (!file.exists()) return null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                var sample = 1
+                while (bounds.outWidth / sample > maxSize || bounds.outHeight / sample > maxSize) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun postMissedAlarmNotification(context: Context, record: ScheduledAlarmRecord) {
+            val formattedTime = try {
+                SimpleDateFormat("h:mm a, MMM d", Locale.getDefault())
+                    .format(Date(record.triggerAtMillis))
+            } catch (_: Exception) {
+                "earlier today"
+            }
+            val title = "Missed Birthday Alarm: ${record.personName}"
+            val body = "Was scheduled for $formattedTime · ${record.message}"
+            postStandardNotification(
+                context = context,
+                notificationId = record.alarmId + 400000,
+                title = title,
+                body = body,
+                photoPath = record.photoPath
+            )
+        }
+
+        fun postStandardNotification(
+            context: Context,
+            notificationId: Int,
+            title: String,
+            body: String,
+            photoPath: String = ""
+        ) {
+            try {
+                ensureNotificationChannel(context)
+                val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val contentPendingIntent = if (launchIntent != null) {
+                    PendingIntent.getActivity(
+                        context,
+                        notificationId,
+                        launchIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                } else {
+                    null
+                }
+
+                val builder = NotificationCompat.Builder(context, MISSED_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setAutoCancel(true)
+                    .setDefaults(NotificationCompat.DEFAULT_ALL)
+
+                if (contentPendingIntent != null) {
+                    builder.setContentIntent(contentPendingIntent)
+                }
+
+                val photoBitmap = loadScaledPhoto(context, photoPath, 512)
+                if (photoBitmap != null) {
+                    builder.setLargeIcon(photoBitmap)
+                    builder.setStyle(
+                        NotificationCompat.BigPictureStyle()
+                            .bigPicture(photoBitmap)
+                            .bigLargeIcon(null as Bitmap?)
+                            .setSummaryText(body)
+                    )
+                }
+
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(notificationId, builder.build())
+            } catch (_: Exception) {
+                // Swallow OEM notification edge cases so callers never crash
+            }
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -34,6 +160,7 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
             val birthdayId = intent.getStringExtra("birthdayId") ?: ""
             val personName = intent.getStringExtra("personName") ?: "Birthday"
             val relationship = intent.getStringExtra("relationship") ?: "Friend"
+            val scheduledTriggerAt = intent.getLongExtra("triggerAtMillis", System.currentTimeMillis())
             val ringtonePath = intent.getStringExtra("ringtonePath") ?: ""
             val ringtoneName = intent.getStringExtra("ringtoneName") ?: "Default Celebration Chime"
             val message = intent.getStringExtra("message") ?: "Birthday Reminder"
@@ -47,6 +174,9 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
             val birthDay = intent.getIntExtra("birthDay", 0)
             val reminderHour = intent.getIntExtra("reminderHour", 9)
             val reminderMinute = intent.getIntExtra("reminderMinute", 0)
+
+            // Mark this exact trigger as fired so reconnect/boot checks don't report it as missed
+            AlarmStorage.markAlarmFired(context, alarmId, scheduledTriggerAt)
 
             // Remove triggered entry, then automatically roll over recurring birthday alarms to next year
             AlarmStorage.removeAlarm(context, alarmId)
@@ -83,18 +213,22 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
                 AlarmStorage.scheduleWithAlarmManager(context, nextYearRecord)
             }
 
-            // 1. Start Foreground Service to play individual custom ringtone
-            val serviceIntent = Intent(context, AlarmRingtoneService::class.java).apply {
-                action = AlarmRingtoneService.ACTION_START
-                putExtra("alarmId", alarmId)
-                putExtra("birthdayId", birthdayId)
-                putExtra("personName", personName)
-                putExtra("relationship", relationship)
-                putExtra("ringtonePath", ringtonePath)
-                putExtra("ringtoneName", ringtoneName)
-                putExtra("message", message)
+            // 1. Start Foreground Service to play individual custom ringtone (never block notification if OS rejects it)
+            try {
+                val serviceIntent = Intent(context, AlarmRingtoneService::class.java).apply {
+                    action = AlarmRingtoneService.ACTION_START
+                    putExtra("alarmId", alarmId)
+                    putExtra("birthdayId", birthdayId)
+                    putExtra("personName", personName)
+                    putExtra("relationship", relationship)
+                    putExtra("ringtonePath", ringtonePath)
+                    putExtra("ringtoneName", ringtoneName)
+                    putExtra("message", message)
+                }
+                ContextCompat.startForegroundService(context, serviceIntent)
+            } catch (_: Exception) {
+                // Notification + AlarmActivity still fire below
             }
-            ContextCompat.startForegroundService(context, serviceIntent)
 
             // 2. Prepare full-screen AlarmActivity Intent with photo & all saved details
             val fullScreenIntent = Intent(context, AlarmActivity::class.java).apply {
@@ -164,8 +298,12 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
                 builder.setStyle(NotificationCompat.BigTextStyle().bigText("$summaryText\n$notes"))
             }
 
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(alarmId, builder.build())
+            try {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.notify(alarmId, builder.build())
+            } catch (_: Exception) {
+                // Continue to attempt full-screen Activity below
+            }
 
             // 4. Pop up immediately over other apps when "Display over other apps" permission is granted
             val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
@@ -178,40 +316,6 @@ class BirthdayAlarmReceiver : BroadcastReceiver() {
             }
         } finally {
             if (wakeLock.isHeld) wakeLock.release()
-        }
-    }
-
-    private fun loadScaledPhoto(context: Context, relativePath: String, maxSize: Int): Bitmap? {
-        if (relativePath.isEmpty()) return null
-        return try {
-            val file = File(context.filesDir, relativePath)
-            if (!file.exists()) return null
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
-            var sample = 1
-            while (bounds.outWidth / sample > maxSize || bounds.outHeight / sample > maxSize) {
-                sample *= 2
-            }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            BitmapFactory.decodeFile(file.absolutePath, opts)
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun ensureNotificationChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Birthday Exact Alarms",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Full-screen exact alarms with per-person photos and custom ringtones"
-                enableVibration(true)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-            }
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(channel)
         }
     }
 }

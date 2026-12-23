@@ -128,7 +128,7 @@
         "dateOfBirth": {
           "type": "string",
           "maxLength": 10,
-          "pattern": "^(\\d{4}|--)-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+          "pattern": "^(\\d{4}-|--)(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
           "description": "ISO birth date YYYY-MM-DD or --MM-DD when year is unknown."
         },
         "birthMonth": {

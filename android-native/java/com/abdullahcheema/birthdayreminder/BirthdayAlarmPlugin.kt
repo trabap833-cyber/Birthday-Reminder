@@ -5,6 +5,8 @@ import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -31,6 +33,69 @@ import java.io.File
     ]
 )
 class BirthdayAlarmPlugin : Plugin() {
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    override fun load() {
+        super.load()
+        registerReconnectMissedCheck()
+        val ctx = context ?: return
+        try {
+            AlarmStorage.checkAndNotifyMissedAlarms(ctx)
+        } catch (_: Exception) {
+            // Safe guard
+        }
+    }
+
+    override fun handleOnResume() {
+        super.handleOnResume()
+        val ctx = context ?: return
+        try {
+            AlarmStorage.checkAndNotifyMissedAlarms(ctx)
+        } catch (_: Exception) {
+            // Safe guard
+        }
+    }
+
+    override fun handleOnDestroy() {
+        unregisterReconnectMissedCheck()
+        super.handleOnDestroy()
+    }
+
+    private fun registerReconnectMissedCheck() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val ctx = context ?: return
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    try {
+                        AlarmStorage.checkAndNotifyMissedAlarms(ctx.applicationContext)
+                    } catch (_: Exception) {
+                        // Safe guard
+                    }
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Exception) {
+            // Missing ACCESS_NETWORK_STATE or OEM restriction; resume/JS check still covers it
+        }
+    }
+
+    private fun unregisterReconnectMissedCheck() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val cb = networkCallback ?: return
+        val ctx = context ?: return
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            cm.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+            // Already unregistered
+        } finally {
+            networkCallback = null
+        }
+    }
 
     private fun openAppDetailsFallback() {
         try {
@@ -111,6 +176,32 @@ class BirthdayAlarmPlugin : Plugin() {
         AlarmStorage.cancelWithAlarmManager(context, alarmId)
         AlarmStorage.removeAlarm(context, alarmId)
         call.resolve(JSObject().put("cancelled", true))
+    }
+
+    @PluginMethod
+    fun checkMissedAlarms(call: PluginCall) {
+        val notified = try {
+            AlarmStorage.checkAndNotifyMissedAlarms(context)
+        } catch (_: Exception) {
+            0
+        }
+        call.resolve(JSObject().put("notifiedCount", notified))
+    }
+
+    @PluginMethod
+    fun showNotification(call: PluginCall) {
+        val title = call.getString("title") ?: "Birthday Reminder"
+        val body = call.getString("body") ?: ""
+        val photoPath = call.getString("photoPath") ?: ""
+        val notificationId = call.getInt("notificationId") ?: ((System.currentTimeMillis() and 0x7FFFFFFF).toInt())
+        BirthdayAlarmReceiver.postStandardNotification(
+            context = context,
+            notificationId = notificationId,
+            title = title,
+            body = body,
+            photoPath = photoPath
+        )
+        call.resolve(JSObject().put("shown", true))
     }
 
     @PluginMethod

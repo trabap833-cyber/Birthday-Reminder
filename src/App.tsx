@@ -73,7 +73,11 @@ import { AutoInstallBanner } from './components/AutoInstallBanner';
 import { FloatingWhatsAppButton } from './components/FloatingWhatsAppButton';
 import { AndroidPermissionGate } from './components/AndroidPermissionGate';
 import { AdminPanelView, type AdminSectionTab } from './components/AdminPanelView';
-import { isNativeAndroidRuntime, syncNativeAndroidAlarms } from './lib/androidBridge';
+import {
+  checkNativeMissedAlarms,
+  isNativeAndroidRuntime,
+  syncNativeAndroidAlarms,
+} from './lib/androidBridge';
 
 type ActiveTab = 'dashboard' | 'calendar' | 'ringtones' | 'settings' | 'about' | 'admin';
 
@@ -408,7 +412,28 @@ export default function App() {
     return unsub;
   }, [authReady, effectiveOwnerId, firebaseUser, isOnline]);
 
-  // Keep native Android AlarmManager schedules (including automatic yearly rollover metadata) synced
+  // Keep native Android AlarmManager schedules synced & check missed alarms on launch/resume/reconnect
+  useEffect(() => {
+    if (!isNativeAndroidRuntime()) return;
+    void checkNativeMissedAlarms();
+    const onNativeCheck = () => {
+      if (document.visibilityState === 'visible') {
+        void checkNativeMissedAlarms();
+      }
+    };
+    const onNativeOnline = () => {
+      void checkNativeMissedAlarms();
+    };
+    document.addEventListener('visibilitychange', onNativeCheck);
+    window.addEventListener('focus', onNativeOnline);
+    window.addEventListener('online', onNativeOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onNativeCheck);
+      window.removeEventListener('focus', onNativeOnline);
+      window.removeEventListener('online', onNativeOnline);
+    };
+  }, []);
+
   useEffect(() => {
     if (!isNativeAndroidRuntime() || !effectiveOwnerId || birthdays.length === 0) return;
     void syncNativeAndroidAlarms(birthdays);
@@ -431,18 +456,20 @@ export default function App() {
     [preferences.soundEnabled]
   );
 
-  // Smart reminder engine loop (ONLY runs while online; immediately catches up on reconnect)
+  // Smart reminder engine loop (catches missed alarms up to 24h on reconnect and runs offline on native Android)
   useEffect(() => {
-    if (!effectiveOwnerId || !isOnline || birthdays.length === 0) return;
+    if (!effectiveOwnerId || birthdays.length === 0) return;
+    if (!isNativeAndroidRuntime() && !isOnline) return;
 
     const runCheck = () => {
-      if (!navigator.onLine || activeAlert) return;
+      if (!isNativeAndroidRuntime() && !navigator.onLine) return;
+      if (activeAlert) return;
       void checkDueReminders(birthdays, handleTriggerAlert);
     };
 
-    if (wasOfflineRef.current) {
+    if (isOnline && wasOfflineRef.current) {
       wasOfflineRef.current = false;
-      setReconnectingNote('Back online — checking due birthday reminders...');
+      setReconnectingNote('Back online — checking due & missed birthday reminders...');
       window.setTimeout(() => setReconnectingNote(null), 4000);
     }
 
